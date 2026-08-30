@@ -1,0 +1,38 @@
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import { initDb } from "./db/index.js";
+import { apiKeyAuth } from "./routes/auth.js";
+import { contractRouter } from "./routes/contracts.js";
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+app.use(cors());
+app.use(express.json());
+
+// Public health check
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", service: "contract-guard-registry", timestamp: new Date() });
+});
+
+// Authenticated Registry API
+app.use(apiKeyAuth);
+app.use("/", contractRouter);
+
+// Start server
+async function start() {
+  await initDb();
+  app.listen(PORT, () => {
+    console.log(`🚀 ContractGuard Registry API running on http://localhost:${PORT}`);
+  });
+}
+
+const isMain = process.argv[1] && process.argv[1].endsWith("server.js");
+if (isMain) {
+  start();
+}
+
+export default app;
