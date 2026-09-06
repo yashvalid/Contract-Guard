@@ -16,7 +16,6 @@ import { enqueueNotificationJob } from "../workers/notificationWorker.js";
 
 export const contractRouter = Router();
 
-// Recursive Zod schema for SchemaField
 const schemaFieldZod = z.lazy(() =>
   z.object({
     name: z.string().min(1),
