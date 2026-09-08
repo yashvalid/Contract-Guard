@@ -11,8 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const connectionString =
-  process.env.DATABASE_URL ||
-  "postgres://contractguard:password@localhost:5432/contractguard";
+  process.env.DATABASE_URL;
 
 export const pool = new Pool({
   connectionString,
