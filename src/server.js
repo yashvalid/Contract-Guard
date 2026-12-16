@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import { initDb } from "./db/index.js";
 import { authRouter, authenticateUser } from "./routes/auth.js";
 import { contractRouter } from "./routes/contracts.js";
+import { githubOAuthCallbackRouter, githubRouter } from "./routes/github.js";
 
 dotenv.config();
 
@@ -28,9 +29,12 @@ app.get("/health", (req, res) => {
 // Authentication routes
 app.use("/auth", authRouter);
 app.use("/api/auth", authRouter);
+app.use("/auth", githubOAuthCallbackRouter);
+app.use("/api/auth", githubOAuthCallbackRouter);
 
-// Authenticated Registry API
+// Authenticated Registry & GitHub API
 app.use(authenticateUser);
+app.use("/github", githubRouter);
 app.use("/", contractRouter);
 
 // Start server

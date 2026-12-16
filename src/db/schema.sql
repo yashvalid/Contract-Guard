@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS users (
 -- Migration for existing users table:
 ALTER TABLE users ADD COLUMN IF NOT EXISTS checklist_progress JSONB DEFAULT '{}';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS checklist_completed BOOLEAN DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS github_access_token TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS github_username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS github_avatar_url TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);

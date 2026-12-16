@@ -153,16 +153,7 @@ export async function loginUser({ email, password }) {
   };
 }
 
-/**
- * Fetch user by ID
- */
-export async function getUserById(id) {
-  const result = await pool.query(
-    "SELECT id, name, email, api_key, checklist_progress, checklist_completed, created_at FROM users WHERE id = $1",
-    [id]
-  );
-  if (result.rows.length === 0) return null;
-  const u = result.rows[0];
+function formatUserRow(u) {
   return {
     id: u.id,
     name: u.name,
@@ -170,8 +161,25 @@ export async function getUserById(id) {
     apiKey: u.api_key,
     checklistProgress: formatChecklistProgress(u.checklist_progress),
     checklistCompleted: Boolean(u.checklist_completed),
+    githubConnected: Boolean(u.github_access_token),
+    githubUsername: u.github_username || null,
+    githubAvatarUrl: u.github_avatar_url || null,
     createdAt: u.created_at,
   };
+}
+
+/**
+ * Fetch user by ID
+ */
+export async function getUserById(id) {
+  const result = await pool.query(
+    `SELECT id, name, email, api_key, checklist_progress, checklist_completed,
+            github_access_token, github_username, github_avatar_url, created_at
+     FROM users WHERE id = $1`,
+    [id]
+  );
+  if (result.rows.length === 0) return null;
+  return formatUserRow(result.rows[0]);
 }
 
 /**
@@ -179,20 +187,106 @@ export async function getUserById(id) {
  */
 export async function getUserByApiKey(apiKey) {
   const result = await pool.query(
-    "SELECT id, name, email, api_key, checklist_progress, checklist_completed, created_at FROM users WHERE api_key = $1",
+    `SELECT id, name, email, api_key, checklist_progress, checklist_completed,
+            github_access_token, github_username, github_avatar_url, created_at
+     FROM users WHERE api_key = $1`,
     [apiKey]
   );
   if (result.rows.length === 0) return null;
-  const u = result.rows[0];
+  return formatUserRow(result.rows[0]);
+}
+
+export async function saveGitHubConnection(userId, { accessToken, username, avatarUrl }) {
+  const result = await pool.query(
+    `UPDATE users
+     SET github_access_token = $1,
+         github_username = $2,
+         github_avatar_url = $3
+     WHERE id = $4
+     RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
+               github_access_token, github_username, github_avatar_url, created_at`,
+    [accessToken, username || null, avatarUrl || null, userId]
+  );
+  if (result.rows.length === 0) throw new Error("User not found");
+  return formatUserRow(result.rows[0]);
+}
+
+export async function getGitHubToken(userId) {
+  const result = await pool.query(
+    "SELECT github_access_token, github_username FROM users WHERE id = $1",
+    [userId]
+  );
+  if (result.rows.length === 0) return null;
   return {
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    apiKey: u.api_key,
-    checklistProgress: formatChecklistProgress(u.checklist_progress),
-    checklistCompleted: Boolean(u.checklist_completed),
-    createdAt: u.created_at,
+    accessToken: result.rows[0].github_access_token || null,
+    username: result.rows[0].github_username || null,
   };
+}
+
+export async function clearGitHubConnection(userId) {
+  await pool.query(
+    `UPDATE users
+     SET github_access_token = NULL,
+         github_username = NULL,
+         github_avatar_url = NULL
+     WHERE id = $1`,
+    [userId]
+  );
+}
+
+/**
+ * Find existing user by GitHub username or email, or create a new user account via GitHub OAuth
+ */
+export async function findOrCreateGitHubUser({
+  username,
+  name,
+  email,
+  avatarUrl,
+  accessToken,
+}) {
+  if (!username) {
+    throw new Error("GitHub username is required");
+  }
+
+  const cleanEmail = (email || `${username}@users.noreply.github.com`).trim().toLowerCase();
+  const displayName = (name && name.trim()) || username;
+
+  const existing = await pool.query(
+    `SELECT id FROM users
+     WHERE LOWER(github_username) = LOWER($1) OR LOWER(email) = LOWER($2)
+     LIMIT 1`,
+    [username, cleanEmail]
+  );
+
+  let userRow;
+  if (existing.rows.length > 0) {
+    const updated = await pool.query(
+      `UPDATE users
+       SET github_access_token = $1,
+           github_username = $2,
+           github_avatar_url = COALESCE($3, github_avatar_url)
+       WHERE id = $4
+       RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
+                 github_access_token, github_username, github_avatar_url, created_at`,
+      [accessToken, username, avatarUrl || null, existing.rows[0].id]
+    );
+    userRow = updated.rows[0];
+  } else {
+    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10);
+    const apiKey = generateApiKey();
+    const created = await pool.query(
+      `INSERT INTO users (name, email, password_hash, api_key, github_access_token, github_username, github_avatar_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
+                 github_access_token, github_username, github_avatar_url, created_at`,
+      [displayName, cleanEmail, randomPasswordHash, apiKey, accessToken, username, avatarUrl || null]
+    );
+    userRow = created.rows[0];
+  }
+
+  const user = formatUserRow(userRow);
+  const token = generateToken(user);
+  return { user, token };
 }
 
 /**
