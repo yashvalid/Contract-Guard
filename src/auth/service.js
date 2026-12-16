@@ -3,7 +3,13 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { pool } from "../db/index.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "contractguard_super_secret_jwt_key_2026";
+const JWT_SECRET =
+  process.env.JWT_SECRET ||
+  (process.env.NODE_ENV === "production"
+    ? (() => {
+        throw new Error("JWT_SECRET environment variable must be set in production");
+      })()
+    : "contractguard_dev_jwt_secret");
 const JWT_EXPIRES_IN = "7d";
 
 /**

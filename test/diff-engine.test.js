@@ -98,7 +98,34 @@ describe("Diff Engine", () => {
     expect(result.changes[0].severity).toBe("non_breaking");
   });
 
-  it("fails when a new required field is added to a request or event", () => {
+  it("fails when a new required field is added to an http_request", () => {
+    const reqSchemaV1 = {
+      service: "payment-service",
+      endpoint: "POST /payments",
+      interactionType: "http_request",
+      version: "1.0.0",
+      fields: [{ name: "transactionId", type: "string", required: true }],
+    };
+
+    const reqSchemaV2 = {
+      service: "payment-service",
+      endpoint: "POST /payments",
+      interactionType: "http_request",
+      version: "2.0.0",
+      fields: [
+        { name: "transactionId", type: "string", required: true },
+        { name: "currency", type: "string", required: true },
+      ],
+    };
+
+    const result = diffContracts(reqSchemaV1, reqSchemaV2, []);
+
+    expect(result.verdict).toBe("fail");
+    expect(result.changes[0].kind).toBe("required_added");
+    expect(result.changes[0].severity).toBe("breaking");
+  });
+
+  it("passes when a new required field is added to an emitted event (additive)", () => {
     const eventSchemaV1 = {
       service: "payment-service",
       endpoint: "event:payment.processed",
@@ -119,10 +146,8 @@ describe("Diff Engine", () => {
     };
 
     const result = diffContracts(eventSchemaV1, eventSchemaV2, []);
-
-    expect(result.verdict).toBe("fail");
-    expect(result.changes[0].kind).toBe("required_added");
-    expect(result.changes[0].severity).toBe("breaking");
+    expect(result.verdict).toBe("pass");
+    expect(result.changes[0].severity).toBe("additive");
   });
 
   it("passes when a new optional field is added", () => {
@@ -226,6 +251,123 @@ describe("Diff Engine", () => {
 
     expect(result.verdict).toBe("pass");
     expect(result.changes[0].kind).toBe("type_changed");
+    expect(result.changes[0].severity).toBe("non_breaking");
+  });
+
+  it("fails when a response field read by a consumer becomes optional or nullable", () => {
+    const newSchema = {
+      ...baseSchema,
+      version: "1.1.0",
+      fields: [
+        { name: "id", type: "string", required: false },
+        { name: "email", type: "string", required: true, nullable: true },
+        { name: "age", type: "number", required: false, nullable: true },
+        baseSchema.fields[3],
+      ],
+    };
+
+    const consumers = [
+      {
+        consumerService: "order-service",
+        producerService: "user-service",
+        endpoint: "GET /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["id", "email"],
+      },
+    ];
+
+    const result = diffContracts(baseSchema, newSchema, consumers);
+    expect(result.verdict).toBe("fail");
+    expect(result.changes.map((c) => c.kind)).toEqual(["required_removed", "nullable_added"]);
+    expect(result.changes.every((c) => c.severity === "breaking")).toBe(true);
+  });
+
+  it("matches numeric array index paths from SDK against schema items", () => {
+    const ordersV1 = {
+      service: "order-service",
+      endpoint: "GET /orders",
+      interactionType: "http_response",
+      version: "1.0.0",
+      fields: [
+        {
+          name: "orders",
+          type: "array",
+          required: true,
+          items: {
+            name: "items",
+            type: "object",
+            required: true,
+            children: [
+              { name: "id", type: "string", required: true },
+              { name: "price", type: "number", required: true },
+            ],
+          },
+        },
+      ],
+    };
+
+    const ordersV2 = {
+      ...ordersV1,
+      version: "2.0.0",
+      fields: [
+        {
+          name: "orders",
+          type: "array",
+          required: true,
+          items: {
+            name: "items",
+            type: "object",
+            required: true,
+            children: [{ name: "id", type: "string", required: true }],
+          },
+        },
+      ],
+    };
+
+    const consumers = [
+      {
+        consumerService: "billing-service",
+        producerService: "order-service",
+        endpoint: "GET /orders",
+        interactionType: "http_response",
+        fieldsUsed: ["orders.0.price"],
+      },
+    ];
+
+    const result = diffContracts(ordersV1, ordersV2, consumers);
+    expect(result.verdict).toBe("fail");
+    expect(result.changes[0].affectedConsumers).toContain("billing-service");
+  });
+
+  it("does not false-positive when consumer recorded parent traversal alongside a sibling leaf", () => {
+    const newSchema = {
+      ...baseSchema,
+      version: "1.1.0",
+      fields: [
+        { name: "id", type: "string", required: true },
+        { name: "email", type: "string", required: true },
+        { name: "age", type: "number", required: false, nullable: true },
+        {
+          name: "address",
+          type: "object",
+          required: true,
+          children: [{ name: "city", type: "string", required: true }],
+        },
+      ],
+    };
+
+    const consumers = [
+      {
+        consumerService: "profile-service",
+        producerService: "user-service",
+        endpoint: "GET /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["address", "address.city"],
+      },
+    ];
+
+    const result = diffContracts(baseSchema, newSchema, consumers);
+    expect(result.verdict).toBe("pass");
     expect(result.changes[0].severity).toBe("non_breaking");
   });
 });

@@ -45,7 +45,12 @@ export function getNotificationQueue() {
 export async function enqueueNotificationJob(data) {
   try {
     const queue = getNotificationQueue();
-    await queue.add("breaking-change-alert", data);
+    await Promise.race([
+      queue.add("breaking-change-alert", data),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("Redis enqueue timed out after 2000ms")), 2000)
+      ),
+    ]);
     console.log(`Notification job enqueued for ${data.diffResult.service} [${data.diffResult.endpoint}]`);
   } catch (err) {
     console.warn("Failed to enqueue notification job (Redis may be offline):", err.message);

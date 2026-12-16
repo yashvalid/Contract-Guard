@@ -85,10 +85,29 @@ CREATE TABLE IF NOT EXISTS contracts (
   version TEXT NOT NULL,
   schema JSONB NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now(),
-  UNIQUE (service_id, endpoint, version)
+  UNIQUE (service_id, endpoint, interaction_type, version)
 );
 
-CREATE INDEX IF NOT EXISTS idx_contracts_lookup ON contracts (service_id, endpoint, created_at DESC);
+-- Migrate legacy contracts unique constraint to include interaction_type
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'contracts_service_id_endpoint_version_key'
+  ) THEN
+    ALTER TABLE contracts DROP CONSTRAINT contracts_service_id_endpoint_version_key;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'contracts_service_id_endpoint_interaction_type_version_key'
+  ) THEN
+    ALTER TABLE contracts
+      ADD CONSTRAINT contracts_service_id_endpoint_interaction_type_version_key
+      UNIQUE (service_id, endpoint, interaction_type, version);
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_contracts_lookup ON contracts (service_id, endpoint, interaction_type, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS consumer_usage (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -98,8 +117,27 @@ CREATE TABLE IF NOT EXISTS consumer_usage (
   interaction_type TEXT NOT NULL,
   fields_used TEXT[] NOT NULL,
   last_reported_at TIMESTAMPTZ DEFAULT now(),
-  UNIQUE (consumer_service_id, producer_service_id, endpoint)
+  UNIQUE (consumer_service_id, producer_service_id, endpoint, interaction_type)
 );
+
+-- Migrate legacy consumer_usage unique constraint to include interaction_type
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'consumer_usage_consumer_service_id_producer_service_id_endpo_key'
+  ) THEN
+    ALTER TABLE consumer_usage DROP CONSTRAINT consumer_usage_consumer_service_id_producer_service_id_endpo_key;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'consumer_usage_unique_interaction'
+  ) THEN
+    ALTER TABLE consumer_usage
+      ADD CONSTRAINT consumer_usage_unique_interaction
+      UNIQUE (consumer_service_id, producer_service_id, endpoint, interaction_type);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS checks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

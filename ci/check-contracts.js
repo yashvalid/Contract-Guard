@@ -6,22 +6,30 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function runCiCheck() {
-  console.log("ContractGuard CI Schema Check running...\n");
+  const shouldPublish =
+    process.argv.includes("--publish") || process.env.PUBLISH_ON_PASS === "true";
+
+  console.log(
+    `ContractGuard CI Schema Check running${shouldPublish ? " (with --publish)" : ""}...\n`
+  );
 
   const registryUrl = process.env.REGISTRY_URL || "http://localhost:4000";
-  const apiKey = process.env.API_KEY || "cg_secret_key_123";
+  const apiKey = process.env.API_KEY || "";
   const contractsPath = process.env.CONTRACTS_FILE || path.join(__dirname, "../contracts.json");
+
+  if (!apiKey) {
+    console.error("API_KEY environment variable is required.");
+    process.exit(1);
+  }
 
   if (!fs.existsSync(contractsPath)) {
     console.error(`Contracts definition file not found at: ${contractsPath}`);
     process.exit(1);
   }
 
-  const fileContent = fs.readFileSync(contractsPath, "utf-8");
   let contractsToTest = [];
-
   try {
-    const parsed = JSON.parse(fileContent);
+    const parsed = JSON.parse(fs.readFileSync(contractsPath, "utf-8"));
     contractsToTest = Array.isArray(parsed) ? parsed : [parsed];
   } catch (err) {
     console.error(`Invalid JSON in contracts file: ${err.message}`);
@@ -31,9 +39,15 @@ async function runCiCheck() {
   console.log(`Found ${contractsToTest.length} contract definition(s) to evaluate.`);
   let hasFailures = false;
 
+  const triggeredBy = process.env.GITHUB_SHA
+    ? `${process.env.GITHUB_REF_NAME || process.env.GITHUB_REF || "CI"} (${process.env.GITHUB_SHA.slice(0, 7)})`
+    : "Local CLI";
+
   for (const contract of contractsToTest) {
     console.log(`\n--------------------------------------------------`);
-    console.log(`Checking Service: ${contract.service} | Endpoint: ${contract.endpoint} (v${contract.version})`);
+    console.log(
+      `Checking Service: ${contract.service} | Endpoint: ${contract.endpoint} (${contract.interactionType || "http_response"} v${contract.version})`
+    );
 
     try {
       const response = await fetch(`${registryUrl}/check`, {
@@ -48,7 +62,7 @@ async function runCiCheck() {
           interactionType: contract.interactionType,
           newVersion: contract.version,
           fields: contract.fields,
-          triggeredBy: process.env.GITHUB_SHA ? `PR #${process.env.GITHUB_REF || "CI"}` : "Local CLI",
+          triggeredBy,
         }),
       });
 
@@ -65,7 +79,7 @@ async function runCiCheck() {
         hasFailures = true;
         console.log(`Status: VERDICT: FAIL (Breaking changes detected)`);
       } else {
-        console.log(`Status: ✅ VERDICT: PASS`);
+        console.log(`Status: VERDICT: PASS`);
       }
 
       if (!diffResult.changes || diffResult.changes.length === 0) {
@@ -77,8 +91,8 @@ async function runCiCheck() {
             change.severity === "breaking"
               ? "BREAKING"
               : change.severity === "additive"
-                ? "ADDITIVE"
-                : "ℹNON-BREAKING";
+              ? "ADDITIVE"
+              : "NON-BREAKING";
 
           console.log(`  [${badge}] ${change.path}`);
           console.log(`     Detail: ${change.detail}`);
@@ -94,12 +108,39 @@ async function runCiCheck() {
   }
 
   if (hasFailures) {
-    console.error(`CI Check FAILED. One or more contracts contain breaking changes.`);
+    console.error(`\nCI Check FAILED. One or more contracts contain breaking changes.`);
     process.exit(1);
-  } else {
-    console.log(`All contract checks PASSED cleanly.`);
-    process.exit(0);
   }
+
+  if (shouldPublish) {
+    console.log(`\nPublishing ${contractsToTest.length} verified contract(s) to registry...`);
+    for (const contract of contractsToTest) {
+      const res = await fetch(`${registryUrl}/contracts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          service: contract.service,
+          endpoint: contract.endpoint,
+          interactionType: contract.interactionType || "http_response",
+          version: contract.version,
+          fields: contract.fields,
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error(`Failed to publish ${contract.service} ${contract.endpoint} (HTTP ${res.status}): ${errText}`);
+        process.exit(1);
+      }
+      console.log(`  Published ${contract.service} ${contract.endpoint} v${contract.version}`);
+    }
+  }
+
+  console.log(`\nAll contract checks PASSED cleanly.`);
+  process.exit(0);
 }
 
 runCiCheck();
