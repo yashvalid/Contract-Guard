@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "worker": "node --watch src/workers/notificationWorker.js",
-    "ci:check": "node ci/check-contracts.js"
+    "ci:check": "node ci/check-contracts.js",
+    "ci:extract": "node ci/extract-contracts.js"
   },
   "keywords": [
     "contract-testing",
