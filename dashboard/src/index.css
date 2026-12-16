@@ -63,6 +63,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
   padding: 8px 14px;
   border-radius: 8px;
   background: #0f172a;
@@ -90,6 +91,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
   padding: 8px 14px;
   border-radius: 8px;
   background: var(--accent);
@@ -117,6 +119,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
   padding: 8px 14px;
   border-radius: 8px;
   background: #ffffff;

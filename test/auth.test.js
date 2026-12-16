@@ -5,6 +5,7 @@ import {
   verifyToken,
   updateChecklistProgress,
   getUserById,
+  findOrCreateGitHubUser,
 } from "../src/auth/service.js";
 import { pool } from "../src/db/index.js";
 
@@ -92,5 +93,38 @@ describe("Auth Service Unit Tests", () => {
     });
     expect(resetRes.checklistProgress).toEqual({});
     expect(resetRes.checklistCompleted).toBe(false);
+  });
+
+  it("creates a new user account on first GitHub OAuth sign-up", async () => {
+    vi.spyOn(pool, "query")
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: "00000000-0000-0000-0000-000000000099",
+            name: "Octocat",
+            email: "octocat@github.com",
+            api_key: "cg_live_github_new",
+            checklist_progress: {},
+            checklist_completed: false,
+            github_access_token: "gho_token",
+            github_username: "octocat",
+            github_avatar_url: "https://avatars.githubusercontent.com/u/1",
+            created_at: new Date().toISOString(),
+          },
+        ],
+      });
+
+    const { user, token } = await findOrCreateGitHubUser({
+      username: "octocat",
+      name: "Octocat",
+      email: "octocat@github.com",
+      avatarUrl: "https://avatars.githubusercontent.com/u/1",
+      accessToken: "gho_token",
+    });
+
+    expect(user.githubConnected).toBe(true);
+    expect(user.githubUsername).toBe("octocat");
+    expect(verifyToken(token)?.userId).toBe(user.id);
   });
 });

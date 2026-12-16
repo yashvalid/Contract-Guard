@@ -73,12 +73,12 @@ export default function FeatureChecklist({
     () => [
       {
         id: "register_service",
-        title: "1. Register Microservice",
+        title: "1. Add a Service",
         icon: Server,
         tourSelector: '[data-tour="register-service-btn"]',
         requiredTab: "services",
-        summary: "Add a producer or consumer service to your registry.",
-        prompt: "Click the highlighted '+ Service' button to register a service.",
+        summary: "Add a service to your workspace.",
+        prompt: "Click the highlighted '+ Service' button.",
         actionLabel: "Open Service Form",
         runAction: () => {
           setActiveTab("services");
@@ -88,44 +88,44 @@ export default function FeatureChecklist({
       },
       {
         id: "publish_contract",
-        title: "2. Publish Contract Schema",
+        title: "2. Publish a Contract",
         icon: FileCode,
         tourSelector: '[data-tour="publish-contract-btn"]',
         requiredTab: "contracts",
-        summary: "Store versioned HTTP or event payload schemas.",
-        prompt: "Click the highlighted 'Publish' button to define a schema version.",
+        summary: "Save a versioned schema for an endpoint.",
+        prompt: "Click the highlighted 'Publish' button.",
         actionLabel: "Open Publish Form",
         runAction: () => {
           setActiveTab("contracts");
           onOpenPublishContract();
         },
         isAutoDone: () =>
-          contracts.length > 0 || services.some((s) => (s.contractCount || 0) > 0),
+          contracts.length > 0 || services.some((s) => (s.contract_count || s.contractCount || 0) > 0),
       },
       {
         id: "map_consumer_usage",
-        title: "3. Declare Consumer Usage",
+        title: "3. Track Consumer Fields",
         icon: Users,
         tourSelector: '[data-tour="consumer-usage-btn"]',
         requiredTab: "services",
-        summary: "Record which fields downstream consumers actually read.",
-        prompt: "Click 'Report Consumer Usage' to map field dependencies.",
-        actionLabel: "Map Consumer Fields",
+        summary: "Record which fields another service reads.",
+        prompt: "Click 'Add Consumer' to map field dependencies.",
+        actionLabel: "Add Consumer",
         runAction: () => {
           setActiveTab("services");
           onOpenConsumerUsage();
         },
-        isAutoDone: () => services.some((s) => (s.consumerCount || 0) > 0),
+        isAutoDone: () => services.some((s) => (s.consumer_count || s.consumerCount || 0) > 0),
       },
       {
         id: "inspect_diff",
-        title: "4. Inspect Contract History",
+        title: "4. Browse Contracts",
         icon: Layers,
         tourSelector: '[data-tour="tab-contracts"]',
         requiredTab: "contracts",
-        summary: "Browse version timelines and inspect schema fields.",
-        prompt: "Click the highlighted 'Contracts & Diff' tab.",
-        actionLabel: "View Contract History",
+        summary: "View version history and schema fields.",
+        prompt: "Click the highlighted 'Contracts' tab.",
+        actionLabel: "View Contracts",
         runAction: () => {
           setActiveTab("contracts");
         },
@@ -133,13 +133,13 @@ export default function FeatureChecklist({
       },
       {
         id: "run_ci_check",
-        title: "5. Run CI Drift Check",
+        title: "5. Run a Schema Check",
         icon: Zap,
         tourSelector: '[data-tour="ci-check-btn"]',
         requiredTab: "checks",
-        summary: "Test a proposed schema change against active consumer usage.",
-        prompt: "Click the highlighted 'CI Check' button to run a diff check.",
-        actionLabel: "Run CI Check",
+        summary: "Test a proposed change against active consumers.",
+        prompt: "Click the highlighted 'Run Check' button.",
+        actionLabel: "Run Check",
         runAction: () => {
           setActiveTab("checks");
           onOpenRunCheck();
@@ -148,13 +148,13 @@ export default function FeatureChecklist({
       },
       {
         id: "analyze_diagnostics",
-        title: "6. Audit Check Diagnostics",
+        title: "6. Review Check Results",
         icon: Activity,
         tourSelector: '[data-tour="tab-checks"]',
         requiredTab: "checks",
-        summary: "Inspect PASS/FAIL verdicts and affected consumer teams.",
-        prompt: "Click the highlighted 'CI Checks' tab to review logs.",
-        actionLabel: "View Check Logs",
+        summary: "See pass/fail verdicts and affected consumers.",
+        prompt: "Click the highlighted 'Checks' tab.",
+        actionLabel: "View Checks",
         runAction: () => {
           setActiveTab("checks");
         },
@@ -166,8 +166,8 @@ export default function FeatureChecklist({
         icon: Key,
         tourSelector: '[data-tour="workspace-api-key"]',
         requiredTab: "services",
-        summary: "Copy your scoped API key for CI/CD or switch workspaces.",
-        prompt: "Click 'API Key' or your workspace menu in the top bar.",
+        summary: "Copy your API key or switch workspaces.",
+        prompt: "Click 'API Key' or your profile in the top bar.",
         actionLabel: "Open Workspace Settings",
         runAction: () => {
           onOpenAccountModal();
@@ -176,16 +176,16 @@ export default function FeatureChecklist({
       },
       {
         id: "live_database_sync",
-        title: "8. Live Telemetry Sync",
+        title: "8. Refresh Workspace",
         icon: Database,
         tourSelector: '[data-tour="refresh-telemetry"]',
         requiredTab: "services",
-        summary: "Verify database connection status and sync latest records.",
-        prompt: "Click the refresh icon next to the connection status.",
-        actionLabel: "Sync Registry Now",
+        summary: "Check connection status and refresh your data.",
+        prompt: "Click the refresh icon next to the status indicator.",
+        actionLabel: "Refresh Now",
         runAction: () => {
           onRefresh();
-          showToast("Registry data refreshed.", "info");
+          showToast("Workspace refreshed.", "info");
         },
         isAutoDone: () => Boolean(isLiveConnected),
       },
