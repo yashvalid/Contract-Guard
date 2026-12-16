@@ -17,15 +17,30 @@ http://localhost:4000
 ### Content Type
 All requests and responses use standard `application/json` format unless explicitly noted otherwise.
 
-### Authentication Header
-The Registry API requires an API key for write operations and protected endpoints:
+### Authentication & Security
+The Registry API supports multi-tenant user isolation. Each user registers their own account and receives an isolated workspace, personal API key, and JWT session. All microservices, contracts, checks, and consumer dependencies are scoped strictly to the authenticated user.
 
-| Header | Type | Required | Description | Example |
+#### 1. HttpOnly Cookie Authentication (Browser Dashboard)
+For web applications and browsers, authentication uses a secure **`httpOnly` cookie** named `token`.
+- **Cookie Security:** Flags include `HttpOnly; Path=/; SameSite=Lax; Max-Age=7d`.
+- **XSS Protection:** Client-side JavaScript cannot read or modify the token cookie, safeguarding credentials against cross-site scripting (XSS) attacks.
+- **Gated Access:** Anyone visiting the app without a valid authenticated session automatically lands on the **Landing / Sign In** page. Unauthenticated visitors cannot access the registry dashboard. Once signed in, the session cookie is saved and grants full access to the user's isolated workspace.
+- **Usage:** In client fetch requests, pass `credentials: "include"`.
+
+#### 2. Header Authentication (CI/CD & Headless SDK)
+For CLI scripts (`ci/check-contracts.js`), automated GitHub Actions, or headless backend SDK telemetry flushes, authentication is accepted via either of the following headers:
+
+| Header / Cookie | Type | Required | Description | Example |
 | :--- | :--- | :--- | :--- | :--- |
-| `x-api-key` | `string` | **Yes** (Except public `GET`) | API Authentication key | `cg_secret_key_123` |
+| `token` (Cookie) | `httpOnly cookie` | Recommended (Web) | Secure session cookie automatically issued upon login/register | `Cookie: token=eyJhbGci...` |
+| `Authorization` | `string` (Header) | Optional | Bearer JWT token from login/registration | `Bearer eyJhbGciOiJIUzI1NiIsInR5...` |
+| `x-api-key` | `string` (Header) | Optional | User personal API key (for CI/CD & SDK) | `cg_live_9b4e1f72c3d8a1e2049b817f` |
+
+*\* At least one valid authentication credential (`httpOnly` session cookie, `Authorization` Bearer token, or `x-api-key`) is required for protected operations. Public routes include `GET /health`, `POST /auth/register`, and `POST /auth/login`.*
 
 > [!NOTE]
-> Unauthenticated `GET` requests (such as `GET /services`, `GET /services/:name/contracts`, and `GET /checks`) are allowed to support public UI dashboard access without exposing write capabilities.
+> For backwards compatibility, the legacy default key `cg_secret_key_123` maps automatically to the pre-seeded Demo User (`demo@contractguard.io`).
+
 
 ---
 
@@ -72,18 +87,169 @@ Defines the communication context for a contract:
 
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :---: | :--- |
-| `GET` | [`/health`](#31-get-health) | No | System health check |
-| `POST` | [`/services`](#32-post-services) | Yes | Register or update a service |
-| `GET` | [`/services`](#33-get-services) | Optional | List all registered services |
-| `POST` | [`/contracts`](#34-post-contracts) | Yes | Publish a contract schema version |
-| `GET` | [`/services/:name/contracts`](#35-get-servicesnamecontracts) | Optional | Get contract history for a service |
-| `POST` | [`/consumers`](#36-post-consumers) | Yes | Report/update consumer field usage |
-| `POST` | [`/check`](#37-post-check) | Yes | Run usage-aware contract check |
-| `GET` | [`/checks`](#38-get-checks) | Optional | Retrieve recent check results |
+| `POST` | [`/auth/register`](#31-post-authregister) | No | Create user account, isolated workspace & set httpOnly cookie |
+| `POST` | [`/auth/login`](#32-post-authlogin) | No | Authenticate user & set httpOnly session cookie |
+| `POST` | [`/auth/logout`](#33-post-authlogout) | No | Clear httpOnly session cookie and terminate session |
+| `GET` | [`/auth/me`](#34-get-authme) | Yes | Get active user profile and API key |
+| `POST` | [`/auth/regenerate-api-key`](#35-post-authregenerate-api-key) | Yes | Generate a new personal API key |
+| `PUT` | [`/auth/checklist`](#36-put-authchecklist) | Yes | Update user platform guide & checklist progress |
+| `GET` | [`/health`](#37-get-health) | No | System health check |
+| `POST` | [`/services`](#37-post-services) | Yes | Register or update a service |
+| `GET` | [`/services`](#38-get-services) | Yes | List all registered services for active user |
+| `POST` | [`/contracts`](#39-post-contracts) | Yes | Publish a contract schema version |
+| `GET` | [`/services/:name/contracts`](#310-get-servicesnamecontracts) | Yes | Get contract history for a service |
+| `POST` | [`/consumers`](#311-post-consumers) | Yes | Report/update consumer field usage |
+| `POST` | [`/check`](#312-post-check) | Yes | Run usage-aware contract check |
+| `GET` | [`/checks`](#313-get-checks) | Yes | Retrieve recent check results for active user |
 
 ---
 
-### 3.1 `GET /health`
+### 3.1 `POST /auth/register`
+Creates a new user account with its own isolated workspace and generates a personal API key and JWT session token. Also sets a secure `httpOnly` cookie (`token`).
+
+- **Authentication:** None (Public)
+- **Cookies Set:** `token=<JWT>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+
+#### Request Body
+```json
+{
+  "name": "Alice Developer",
+  "email": "alice@company.com",
+  "password": "securepassword123"
+}
+```
+
+#### Response (201 Created)
+```json
+{
+  "user": {
+    "id": "761d7658-0051-4096-857c-611ff6031267",
+    "name": "Alice Developer",
+    "email": "alice@company.com",
+    "apiKey": "cg_live_9b4e1f72c3d8a1e2049b817fa6b782c1",
+    "createdAt": "2026-10-10T21:00:00.000Z"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+---
+
+### 3.2 `POST /auth/login`
+Authenticates an existing user and returns their profile, personal API key, and JWT token. Also sets a secure `httpOnly` cookie (`token`).
+
+- **Authentication:** None (Public)
+- **Cookies Set:** `token=<JWT>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+
+#### Request Body
+```json
+{
+  "email": "alice@company.com",
+  "password": "securepassword123"
+}
+```
+
+#### Response (200 OK)
+```json
+{
+  "user": {
+    "id": "761d7658-0051-4096-857c-611ff6031267",
+    "name": "Alice Developer",
+    "email": "alice@company.com",
+    "apiKey": "cg_live_9b4e1f72c3d8a1e2049b817fa6b782c1",
+    "createdAt": "2026-10-10T21:00:00.000Z"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+---
+
+### 3.3 `POST /auth/logout`
+Clears the `httpOnly` session cookie on the browser, signing the user out and redirecting them to the landing page.
+
+- **Authentication:** None (Public)
+- **Cookies Cleared:** `token=; Path=/; HttpOnly; Expires=Thu, 01 Jan 1970 00:00:00 GMT`
+
+#### Response (200 OK)
+```json
+{
+  "message": "Signed out successfully"
+}
+```
+
+---
+
+### 3.4 `GET /auth/me`
+Retrieves the currently authenticated user's profile and API key.
+
+- **Authentication:** Required (`Authorization: Bearer <token>` or `x-api-key`)
+
+#### Response (200 OK)
+```json
+{
+  "user": {
+    "id": "761d7658-0051-4096-857c-611ff6031267",
+    "name": "Alice Developer",
+    "email": "alice@company.com",
+    "apiKey": "cg_live_9b4e1f72c3d8a1e2049b817fa6b782c1"
+  }
+}
+```
+
+---
+
+### 3.5 `POST /auth/regenerate-api-key`
+Regenerates the user's personal API key.
+
+- **Authentication:** Required (`Authorization: Bearer <token>`, `x-api-key`, or `httpOnly` cookie)
+
+#### Response (200 OK)
+```json
+{
+  "apiKey": "cg_live_f8931b67c8230ea19018bc9a87163ef2"
+}
+```
+
+---
+
+### 3.6 `PUT /auth/checklist`
+Persists the user's onboarding guide and feature navigation checklist state in PostgreSQL. Ensures progress syncs across login sessions and prevents the checklist from popping up again once fully completed.
+
+- **Authentication:** Required (`httpOnly` cookie, Bearer token, or `x-api-key`)
+- **Content-Type:** `application/json`
+
+#### Request Body
+```json
+{
+  "items": {
+    "register_service": true,
+    "publish_contract": true,
+    "map_consumer_usage": true,
+    "inspect_diff": true
+  },
+  "completed": false
+}
+```
+
+#### Response (200 OK)
+```json
+{
+  "success": true,
+  "checklistProgress": {
+    "register_service": true,
+    "publish_contract": true,
+    "map_consumer_usage": true,
+    "inspect_diff": true
+  },
+  "checklistCompleted": false
+}
+```
+
+---
+
+### 3.7 `GET /health`
+
 Returns the operational health status of the Registry API.
 
 - **Authentication:** None (Public)
@@ -105,10 +271,10 @@ curl -X GET http://localhost:4000/health
 
 ---
 
-### 3.2 `POST /services`
+### 3.7 `POST /services`
 Registers a new microservice in ContractGuard or updates its repository URL.
 
-- **Authentication:** Required (`x-api-key`)
+- **Authentication:** Required (`httpOnly` cookie, `x-api-key`, or Bearer token)
 
 #### Request Body
 ```json
@@ -146,10 +312,10 @@ curl -X POST http://localhost:4000/services \
 
 ---
 
-### 3.3 `GET /services`
-Retrieves all microservices currently registered in the system.
+### 3.8 `GET /services`
+Retrieves all microservices currently registered for the authenticated user.
 
-- **Authentication:** Optional
+- **Authentication:** Required (`httpOnly` cookie, `x-api-key`, or Bearer token)
 
 #### Response (200 OK)
 ```json
@@ -177,7 +343,7 @@ curl -X GET http://localhost:4000/services \
 
 ---
 
-### 3.4 `POST /contracts`
+### 3.9 `POST /contracts`
 Publishes a new schema version for a specific service endpoint or async event.
 
 - **Authentication:** Required (`x-api-key`)
@@ -254,7 +420,7 @@ curl -X POST http://localhost:4000/contracts \
 
 ---
 
-### 3.5 `GET /services/:name/contracts`
+### 3.10 `GET /services/:name/contracts`
 Retrieves historical contract versions published by a given service.
 
 - **Authentication:** Optional
@@ -294,7 +460,7 @@ curl -X GET http://localhost:4000/services/user-service/contracts
 
 ---
 
-### 3.6 `POST /consumers`
+### 3.11 `POST /consumers`
 Reports active consumer field usage collected at runtime by SDK proxies. Upserts field usage for the `(consumerService, producerService, endpoint)` tuple.
 
 - **Authentication:** Required (`x-api-key`)
@@ -353,7 +519,7 @@ curl -X POST http://localhost:4000/consumers \
 
 ---
 
-### 3.7 `POST /check`
+### 3.12 `POST /check`
 Performs a usage-aware contract diff check for a proposed schema version against the last stored version and active consumer usage data.
 
 If breaking changes are detected (`verdict: "fail"`), a background notification job is enqueued to BullMQ / Slack.
@@ -453,7 +619,7 @@ curl -X POST http://localhost:4000/check \
 
 ---
 
-### 3.8 `GET /checks`
+### 3.13 `GET /checks`
 Retrieves recent contract evaluation check records.
 
 - **Authentication:** Optional
