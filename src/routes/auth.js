@@ -1,15 +1,208 @@
-export function apiKeyAuth(req, res, next) {
-  const apiKey = req.headers["x-api-key"];
-  const expectedKey = process.env.API_KEY || "cg_secret_key_123";
+import { Router } from "express";
+import { z } from "zod";
+import {
+  registerUser,
+  loginUser,
+  getUserById,
+  getUserByApiKey,
+  regenerateApiKey,
+  verifyToken,
+  updateChecklistProgress,
+} from "../auth/service.js";
 
-  if (req.method === "GET" && !apiKey) {
-    return next();
+export const authRouter = Router();
+
+export const COOKIE_NAME = "token";
+export const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+  path: "/",
+};
+
+const registerSchema = z.object({
+  name: z.string().min(1, "Name is required"),
+  email: z.string().email("Valid email is required"),
+  password: z.string().min(6, "Password must be at least 6 characters"),
+});
+
+const loginSchema = z.object({
+  email: z.string().email("Valid email is required"),
+  password: z.string().min(1, "Password is required"),
+});
+
+// POST /auth/register
+authRouter.post("/register", async (req, res) => {
+  try {
+    const parse = registerSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Validation error", details: parse.error.format() });
+      return;
+    }
+    const result = await registerUser(parse.data);
+    res.cookie(COOKIE_NAME, result.token, COOKIE_OPTIONS);
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
+});
 
-  if (!apiKey || apiKey !== expectedKey) {
-    res.status(401).json({ error: "Unauthorized: Invalid or missing x-api-key header" });
-    return;
+// POST /auth/login
+authRouter.post("/login", async (req, res) => {
+  try {
+    const parse = loginSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Validation error", details: parse.error.format() });
+      return;
+    }
+    const result = await loginUser(parse.data);
+    res.cookie(COOKIE_NAME, result.token, COOKIE_OPTIONS);
+    res.json(result);
+  } catch (err) {
+    res.status(401).json({ error: err.message });
   }
+});
 
-  next();
+// POST /auth/logout
+authRouter.post("/logout", (req, res) => {
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  });
+  res.json({ message: "Logged out successfully" });
+});
+
+// GET /auth/me
+authRouter.get("/me", authenticateUser, async (req, res) => {
+  res.json({ user: req.user });
+});
+
+// POST /auth/regenerate-api-key
+authRouter.post("/regenerate-api-key", authenticateUser, async (req, res) => {
+  try {
+    const newApiKey = await regenerateApiKey(req.user.id);
+    res.json({ apiKey: newApiKey });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /auth/checklist (or /api/auth/checklist)
+// Fetches the user's checklist progress & completed status directly from PostgreSQL
+authRouter.get("/checklist", authenticateUser, async (req, res) => {
+  try {
+    const user = await getUserById(req.user.id);
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    res.json({
+      checklistProgress: user.checklistProgress || {},
+      checklistCompleted: Boolean(user.checklistCompleted),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /auth/checklist (or /api/auth/checklist)
+// Saves user checklist progress & completed status directly to PostgreSQL
+authRouter.put("/checklist", authenticateUser, async (req, res) => {
+  try {
+    const { items, completed } = req.body || {};
+    const updatedUser = await updateChecklistProgress(req.user.id, {
+      items: typeof items === "object" && items !== null ? items : {},
+      completed: Boolean(completed),
+    });
+    res.json({
+      success: true,
+      user: updatedUser,
+      checklistProgress: updatedUser.checklistProgress,
+      checklistCompleted: updatedUser.checklistCompleted,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /auth/checklist/reset (or /api/auth/checklist/reset)
+// Resets user's checklist in PostgreSQL
+authRouter.post("/checklist/reset", authenticateUser, async (req, res) => {
+  try {
+    const updatedUser = await updateChecklistProgress(req.user.id, {
+      items: {},
+      completed: false,
+    });
+    res.json({
+      success: true,
+      checklistProgress: {},
+      checklistCompleted: false,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Authentication Middleware:
+ * Supports httpOnly Cookie, Bearer JWT Token, OR x-api-key Header
+ */
+export async function authenticateUser(req, res, next) {
+  try {
+    // 1. Check httpOnly cookie
+    const cookieToken = req.cookies?.[COOKIE_NAME];
+    if (cookieToken) {
+      const decoded = verifyToken(cookieToken);
+      if (decoded && decoded.userId) {
+        const user = await getUserById(decoded.userId);
+        if (user) {
+          req.user = user;
+          return next();
+        }
+      }
+    }
+
+    // 2. Check Bearer JWT Token in Authorization header
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.substring(7).trim();
+      const decoded = verifyToken(token);
+      if (decoded && decoded.userId) {
+        const user = await getUserById(decoded.userId);
+        if (user) {
+          req.user = user;
+          return next();
+        }
+      }
+    }
+
+    // 3. Check x-api-key header (for CI/CD pipelines and SDK)
+    const apiKey = req.headers["x-api-key"];
+    if (apiKey) {
+      let user = await getUserByApiKey(apiKey);
+      if (!user) {
+        // Fallback for default env API_KEY (backwards-compatibility)
+        const expectedLegacyKey = process.env.API_KEY || "cg_secret_key_123";
+        if (apiKey === expectedLegacyKey) {
+          user = await getUserByApiKey("cg_secret_key_123");
+        }
+      }
+
+      if (user) {
+        req.user = user;
+        return next();
+      }
+    }
+
+    // If none matches:
+    res.status(401).json({
+      error: "Unauthorized: Please log in or provide authentication credentials.",
+    });
+  } catch (err) {
+    console.error("Auth middleware error:", err);
+    res.status(500).json({ error: "Internal server error during authentication" });
+  }
 }

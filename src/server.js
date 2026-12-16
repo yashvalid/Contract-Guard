@@ -1,8 +1,9 @@
 import express from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
 import { initDb } from "./db/index.js";
-import { apiKeyAuth } from "./routes/auth.js";
+import { authRouter, authenticateUser } from "./routes/auth.js";
 import { contractRouter } from "./routes/contracts.js";
 
 dotenv.config();
@@ -10,7 +11,13 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-app.use(cors());
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  })
+);
+app.use(cookieParser());
 app.use(express.json());
 
 // Public health check
@@ -18,8 +25,12 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok", service: "contract-guard-registry", timestamp: new Date() });
 });
 
+// Authentication routes
+app.use("/auth", authRouter);
+app.use("/api/auth", authRouter);
+
 // Authenticated Registry API
-app.use(apiKeyAuth);
+app.use(authenticateUser);
 app.use("/", contractRouter);
 
 // Start server
