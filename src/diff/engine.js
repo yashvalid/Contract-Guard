@@ -8,7 +8,6 @@ export function getAffectedConsumers(path, consumers = []) {
       if (used.startsWith(`${path}.`)) return true;
       if (path.startsWith(`${used}.`)) return true;
 
-      // Handle array items alias (e.g., items.sku vs items.items.sku)
       const normalizedUsed = used.replace(/\.items\./g, ".");
       const normalizedPath = path.replace(/\.items\./g, ".");
       if (
@@ -32,7 +31,6 @@ export function getAffectedConsumers(path, consumers = []) {
 export function diffContracts(oldSchema, newSchema, consumers = []) {
   const changes = [];
 
-  // Filter consumers relevant to this producer & endpoint
   const relevantConsumers = consumers.filter(
     (c) =>
       c.producerService === newSchema.service &&
@@ -42,7 +40,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
   const newFlat = flattenSchema(newSchema.fields || []);
 
   if (!oldSchema) {
-    // Initial schema release - all fields are additive
     for (const [path, field] of newFlat.entries()) {
       changes.push({
         path,
@@ -65,12 +62,10 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
 
   const oldFlat = flattenSchema(oldSchema.fields || []);
 
-  // 1. Check for removed or modified fields from oldSchema
   for (const [path, oldField] of oldFlat.entries()) {
     const newField = newFlat.get(path);
 
     if (!newField) {
-      // Field removed
       const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
       const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
 
@@ -85,7 +80,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
             : `Field '${path}' was removed. No active consumers read this field.`,
       });
     } else {
-      // Field exists in both - check type change
       if (oldField.type !== newField.type) {
         const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
         const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
@@ -99,7 +93,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
         });
       }
 
-      // Check if nullable was removed
       if (oldField.nullable === true && !newField.nullable) {
         const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
         changes.push({
@@ -113,7 +106,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
     }
   }
 
-  // 2. Check for newly added fields in newSchema
   for (const [path, newField] of newFlat.entries()) {
     if (!oldFlat.has(path)) {
       if (newField.required) {
@@ -121,7 +113,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
           newSchema.interactionType === "http_request" ||
           newSchema.interactionType === "event"
         ) {
-          // Required field added to request or event payload -> breaking
           changes.push({
             path,
             kind: "required_added",
@@ -130,7 +121,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
             detail: `New required field '${path}' added to ${newSchema.interactionType}. Existing callers won't supply it.`,
           });
         } else {
-          // http_response -> additive
           changes.push({
             path,
             kind: "field_added",
@@ -140,7 +130,6 @@ export function diffContracts(oldSchema, newSchema, consumers = []) {
           });
         }
       } else {
-        // Optional field added -> additive
         changes.push({
           path,
           kind: "field_added",

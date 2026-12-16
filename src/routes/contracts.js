@@ -10,6 +10,8 @@ import {
   listServices,
   getContractHistory,
   getRecentChecks,
+  getServiceGraph,
+  getConsumersMatrix,
 } from "../registry/service.js";
 import { diffContracts } from "../diff/engine.js";
 import { enqueueNotificationJob } from "../workers/notificationWorker.js";
@@ -65,7 +67,7 @@ contractRouter.post("/services", async (req, res) => {
       res.status(400).json({ error: "Invalid request body", details: parse.error.format() });
       return;
     }
-    const service = await registerService(parse.data.name, parse.data.repoUrl);
+    const service = await registerService(req.user.id, parse.data.name, parse.data.repoUrl);
     res.status(201).json(service);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -75,7 +77,7 @@ contractRouter.post("/services", async (req, res) => {
 // GET /services
 contractRouter.get("/services", async (req, res) => {
   try {
-    const services = await listServices();
+    const services = await listServices(req.user.id);
     res.json(services);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -91,7 +93,7 @@ contractRouter.post("/contracts", async (req, res) => {
       return;
     }
     const { service, endpoint, interactionType, version, fields } = parse.data;
-    const contract = await publishContract(service, endpoint, interactionType, version, fields);
+    const contract = await publishContract(req.user.id, service, endpoint, interactionType, version, fields);
     res.status(201).json(contract);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -102,7 +104,7 @@ contractRouter.post("/contracts", async (req, res) => {
 contractRouter.get("/services/:name/contracts", async (req, res) => {
   try {
     const serviceName = req.params.name;
-    const history = await getContractHistory(serviceName);
+    const history = await getContractHistory(req.user.id, serviceName);
     res.json(history);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -119,6 +121,7 @@ contractRouter.post("/consumers", async (req, res) => {
     }
     const { consumerService, producerService, endpoint, interactionType, fieldsUsed } = parse.data;
     const usage = await reportConsumerUsage(
+      req.user.id,
       consumerService,
       producerService,
       endpoint,
@@ -141,8 +144,8 @@ contractRouter.post("/check", async (req, res) => {
     }
     const { service, endpoint, interactionType, newVersion, fields, triggeredBy } = parse.data;
 
-    const oldSchema = await getLatestContract(service, endpoint);
-    const consumers = await getConsumerUsageForProducer(service);
+    const oldSchema = await getLatestContract(req.user.id, service, endpoint);
+    const consumers = await getConsumerUsageForProducer(req.user.id, service);
 
     const actualInteractionType =
       interactionType || oldSchema?.interactionType || "http_response";
@@ -158,6 +161,7 @@ contractRouter.post("/check", async (req, res) => {
     const diffResult = diffContracts(oldSchema, newSchema, consumers);
 
     await recordCheck(
+      req.user.id,
       service,
       endpoint,
       oldSchema?.version || null,
@@ -189,8 +193,41 @@ contractRouter.get("/checks", async (req, res) => {
   try {
     const service = req.query.service;
     const endpoint = req.query.endpoint;
-    const checks = await getRecentChecks(service, endpoint);
+    const checks = await getRecentChecks(req.user.id, service, endpoint);
     res.json(checks);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /services/sync
+contractRouter.post("/services/sync", async (req, res) => {
+  try {
+    const services = await listServices(req.user.id);
+    res.status(200).json({
+      message: "Repos synchronized successfully",
+      syncedCount: services.length,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /services/export-graph
+contractRouter.get("/services/export-graph", async (req, res) => {
+  try {
+    const graph = await getServiceGraph(req.user.id);
+    res.status(200).json(graph);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /consumers/matrix
+contractRouter.get("/consumers/matrix", async (req, res) => {
+  try {
+    const matrix = await getConsumersMatrix(req.user.id);
+    res.status(200).json(matrix);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
