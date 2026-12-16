@@ -36,8 +36,16 @@ import {
   ShieldCheck,
   GitCompare,
   Terminal,
+  GitBranch,
+  Download,
 } from "lucide-react";
 import FeatureChecklist from "./FeatureChecklist.jsx";
+
+const INTERACTION_LABELS = {
+  http_response: "Response",
+  http_request: "Request",
+  event: "Event",
+};
 
 function BrandMark({ size = 32 }) {
   return (
@@ -281,7 +289,19 @@ export default function App() {
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [showConsumerModal, setShowConsumerModal] = useState(false);
   const [showCheckModal, setShowCheckModal] = useState(false);
+  const [showGitHubModal, setShowGitHubModal] = useState(false);
   const [showChecklist, setShowChecklist] = useState(false);
+
+  // GitHub OAuth & Repo Import States
+  const [githubStatus, setGithubStatus] = useState({
+    configured: false,
+    connected: false,
+    username: null,
+  });
+  const [githubRepos, setGithubRepos] = useState([]);
+  const [githubReposLoading, setGithubReposLoading] = useState(false);
+  const [githubRepoSearch, setGithubRepoSearch] = useState("");
+  const [scanningRepoId, setScanningRepoId] = useState(null);
   const [checklistProgress, setChecklistProgress] = useState({});
   const [checklistCompleted, setChecklistCompleted] = useState(false);
   const [tourActive, setTourActive] = useState(false);
@@ -637,10 +657,103 @@ export default function App() {
     checkAuth();
   }, []);
 
+  async function fetchGitHubStatus() {
+    try {
+      const res = await apiFetch("/api/github/status");
+      if (res.ok) {
+        setGithubStatus(await res.json());
+      }
+    } catch (err) {
+      console.warn("Could not fetch GitHub status:", err);
+    }
+  }
+
+  async function fetchGitHubRepos() {
+    setGithubReposLoading(true);
+    try {
+      const res = await apiFetch("/api/github/repos");
+      if (res.ok) {
+        const data = await res.json();
+        setGithubRepos(Array.isArray(data) ? data : []);
+      } else {
+        const err = await res.json();
+        showToast(err.error || "Could not load GitHub repositories.", "danger");
+      }
+    } catch (err) {
+      showToast(`Network error: ${err.message}`, "danger");
+    } finally {
+      setGithubReposLoading(false);
+    }
+  }
+
+  async function handleScanGitHubRepo(repo, mode = "publish") {
+    setScanningRepoId(repo.id);
+    try {
+      const res = await apiFetch("/api/github/repos/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          owner: repo.owner,
+          repo: repo.name,
+          branch: repo.defaultBranch,
+          mode,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const hasFail = Array.isArray(data.checks) && data.checks.some((c) => c.verdict === "fail");
+        showToast(data.message || `Imported ${repo.name}.`, hasFail ? "warning" : "success");
+        setShowGitHubModal(false);
+        fetchData();
+      } else {
+        showToast(data.error || "Failed to scan repository.", "danger");
+      }
+    } catch (err) {
+      showToast(`Network error: ${err.message}`, "danger");
+    } finally {
+      setScanningRepoId(null);
+    }
+  }
+
+  async function handleDisconnectGitHub() {
+    try {
+      const res = await apiFetch("/api/github/disconnect", { method: "POST" });
+      if (res.ok) {
+        setGithubStatus((prev) => ({ ...prev, connected: false, username: null }));
+        setGithubRepos([]);
+        showToast("GitHub disconnected.", "info");
+      }
+    } catch (err) {
+      showToast(`Network error: ${err.message}`, "danger");
+    }
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const gh = params.get("github");
+    if (gh === "connected") {
+      showToast("GitHub connected. You can now import and scan repositories.", "success");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (gh === "signed_in") {
+      showToast("Signed in with GitHub.", "success");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.get("github_error")) {
+      const code = params.get("github_error");
+      showToast(
+        code === "not_configured"
+          ? "Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in .env to enable GitHub sign-in."
+          : `GitHub sign-in failed (${code}).`,
+        "warning"
+      );
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
   useEffect(() => {
     if (currentUser) {
       fetchData();
       fetchChecklist();
+      fetchGitHubStatus();
     }
   }, [currentUser?.id]);
 
@@ -883,42 +996,31 @@ export default function App() {
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
             <div className="flex items-center gap-2.5">
               <BrandMark size={32} />
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold tracking-tight text-slate-900">
-                  ContractGuard
-                </span>
-                <span className="hidden rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 sm:inline-block">
-                  PostgreSQL
-                </span>
-              </div>
+              <span className="text-sm font-semibold tracking-tight text-slate-900">
+                ContractGuard
+              </span>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 sm:inline-flex">
-                <Lock size={12} />
-                HttpOnly Cookie Auth
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowChecklist(true)}
-                className="cg-btn-secondary py-1.5 text-xs"
-                data-tour="landing-guide-btn"
-              >
-                <Compass size={14} />
-                Interactive Guide
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowChecklist(true)}
+              className="cg-btn-secondary py-1.5 text-xs"
+              data-tour="landing-guide-btn"
+            >
+              <Compass size={14} />
+              Guide
+            </button>
           </div>
         </header>
 
         {/* Main Split Layout */}
         <main className="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-10 sm:px-6 lg:py-16">
           <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-12">
-            {/* Left: Crisp Technical Overview */}
+            {/* Left: Crisp Value Proposition */}
             <div className="lg:col-span-7">
               <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
                 <ShieldCheck size={14} />
-                Usage-Aware Contract Testing
+                API Contract Protection
               </div>
 
               <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[2.6rem] lg:leading-[1.15]">
@@ -926,26 +1028,26 @@ export default function App() {
               </h1>
 
               <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
-                ContractGuard diffs proposed schema versions against actual downstream consumer
-                field usage—blocking real breaking changes in CI without noisy false positives.
+                ContractGuard compares API updates against the fields your other services actually
+                use—blocking real breakages without noisy false alarms.
               </p>
 
               <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
                 {[
                   {
                     icon: GitCompare,
-                    title: "Usage-Aware Diffs",
-                    desc: "Removing an unused field passes. Removing a field read by a consumer fails.",
+                    title: "Smart Diffs",
+                    desc: "Removing an unused field passes. Removing a field another service reads fails.",
                   },
                   {
                     icon: Users,
-                    title: "Consumer Telemetry",
-                    desc: "Track exactly which downstream services depend on each response field.",
+                    title: "Consumer Map",
+                    desc: "See exactly which services depend on every field before you change it.",
                   },
                   {
                     icon: Terminal,
-                    title: "CI/CD Gate",
-                    desc: "Run automated schema checks on every PR with per-workspace API keys.",
+                    title: "PR Checks",
+                    desc: "Automatically verify every pull request before merging to main.",
                   },
                 ].map((item) => {
                   const Icon = item.icon;
@@ -961,19 +1063,18 @@ export default function App() {
                 })}
               </div>
 
-              {/* Compact terminal preview */}
+              {/* Clean check preview */}
               <div className="mt-6 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 text-slate-100 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2 text-[11px] text-slate-400">
-                  <span className="font-mono">ci/check-contracts.js</span>
+                  <span className="font-mono">user-service · /users/:id</span>
                   <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
                     FAIL · 1 BREAKING
                   </span>
                 </div>
                 <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-300">
-{`POST /check  user-service  /users/:id  v1.0.0 -> v1.1.0
-  ✗ BREAKING  email  field removed
-    Affected consumers: order-service, billing-service
-  ✓ SAFE      legacy_flag  field removed (0 consumers)`}
+{`v1.0.0 -> v1.1.0
+  ✗ BREAKING  email        removed (used by order-service, billing-service)
+  ✓ SAFE      legacy_flag  removed (unused)`}
                 </pre>
               </div>
             </div>
@@ -984,10 +1085,12 @@ export default function App() {
                 <div className="mb-5 flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-semibold text-slate-900">
-                      {authMode === "login" ? "Sign in" : "Create workspace"}
+                      {authMode === "login" ? "Sign in" : "Create account"}
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Isolated registry per account
+                      {authMode === "login"
+                        ? "Access your services and checks"
+                        : "Start a fresh workspace"}
                     </p>
                   </div>
 
@@ -1023,13 +1126,22 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Continue with GitHub */}
+                <a
+                  href="/api/auth/github"
+                  className="cg-btn-primary mb-4 w-full py-2.5 text-sm"
+                >
+                  <GitBranch size={15} />
+                  {authMode === "login" ? "Continue with GitHub" : "Sign up with GitHub"}
+                </a>
+
                 {/* 1-Click Demo Login */}
                 <div
                   data-tour="landing-demo-login"
                   className="mb-5 rounded-lg border border-slate-200 bg-slate-50 p-3"
                 >
                   <div className="mb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                    Instant Demo Workspace
+                    Try a Demo Account
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -1039,7 +1151,7 @@ export default function App() {
                       className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
                     >
                       <div className="text-xs font-semibold text-slate-900">Demo User</div>
-                      <div className="text-[11px] text-slate-500">Preloaded services</div>
+                      <div className="text-[11px] text-slate-500">Sample services</div>
                     </button>
                     <button
                       type="button"
@@ -1048,7 +1160,7 @@ export default function App() {
                       className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
                     >
                       <div className="text-xs font-semibold text-slate-900">Bob Developer</div>
-                      <div className="text-[11px] text-slate-500">Clean workspace</div>
+                      <div className="text-[11px] text-slate-500">Empty workspace</div>
                     </button>
                   </div>
                 </div>
@@ -1266,7 +1378,7 @@ export default function App() {
                 className="cg-btn-accent px-2.5 py-1.5 text-xs"
               >
                 <Zap size={13} />
-                <span className="hidden sm:inline">CI Check</span>
+                <span className="hidden sm:inline">Run Check</span>
               </button>
 
               <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block" />
@@ -1325,14 +1437,14 @@ export default function App() {
               },
               {
                 id: "contracts",
-                label: "Contracts & Diff",
+                label: "Contracts",
                 icon: FileCode,
                 count: contracts.length > 0 ? contracts.length : null,
                 tour: "tab-contracts",
               },
               {
                 id: "checks",
-                label: "CI Checks",
+                label: "Checks",
                 icon: Activity,
                 count: checks.length,
                 tour: "tab-checks",
@@ -1395,10 +1507,10 @@ export default function App() {
             <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                  Microservices Registry
+                  Services
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
-                  Manage registered services, inspect contract schemas, and log consumer field usage.
+                  Your services, schemas, and consumer dependencies.
                 </p>
               </div>
 
@@ -1421,12 +1533,24 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => {
+                    setShowGitHubModal(true);
+                    if (githubStatus.connected) fetchGitHubRepos();
+                  }}
+                  className="cg-btn-secondary"
+                >
+                  <GitBranch size={14} />
+                  Import from GitHub
+                </button>
+
+                <button
+                  type="button"
                   data-tour="consumer-usage-btn"
                   onClick={() => setShowConsumerModal(true)}
                   className="cg-btn-secondary"
                 >
                   <Users size={14} />
-                  Report Consumer Usage
+                  Add Consumer
                 </button>
 
                 <button
@@ -1435,7 +1559,7 @@ export default function App() {
                   className="cg-btn-primary"
                 >
                   <Plus size={14} />
-                  Register Service
+                  Add Service
                 </button>
               </div>
             </div>
@@ -1456,12 +1580,10 @@ export default function App() {
                   <Inbox size={24} />
                 </div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  No services registered yet
+                  No services yet
                 </h2>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
-                  Register your first microservice in{" "}
-                  <span className="font-medium text-slate-700">{currentUser.email}</span> to start
-                  publishing contracts and tracking consumer drift.
+                  Add your first service to start tracking contracts and consumer dependencies.
                 </p>
                 <div className="mt-6 flex flex-wrap justify-center gap-2.5">
                   <button
@@ -1470,7 +1592,7 @@ export default function App() {
                     className="cg-btn-primary"
                   >
                     <Plus size={14} />
-                    Register First Service
+                    Add First Service
                   </button>
                   <button
                     type="button"
@@ -1579,10 +1701,10 @@ export default function App() {
             <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                  Contract History & Schema Inspector
+                  Contracts
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
-                  Browse published schema versions and inspect field definitions.
+                  Version history and field definitions for each endpoint.
                 </p>
               </div>
 
@@ -1624,11 +1746,7 @@ export default function App() {
                   No contracts published{selectedService ? ` for ${selectedService}` : ""}
                 </h2>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
-                  Publish a versioned HTTP or event schema via the button below or{" "}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                    POST /contracts
-                  </code>
-                  .
+                  Publish a version to start tracking fields and breaking changes.
                 </p>
                 <div className="mt-6">
                   <button
@@ -1699,8 +1817,8 @@ export default function App() {
                         <code className="text-sm font-medium text-slate-800">
                           {selectedContract?.endpoint}
                         </code>
-                        <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600">
-                          {selectedContract?.schema?.interactionType || "http_response"}
+                        <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                          {INTERACTION_LABELS[selectedContract?.schema?.interactionType] || "Response"}
                         </span>
                       </div>
                     </div>
@@ -1805,10 +1923,10 @@ export default function App() {
             <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                  CI/CD Contract Checks
+                  Checks
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
-                  Audit log of schema drift checks and affected downstream consumers.
+                  Recent schema checks and any affected consumers.
                 </p>
               </div>
 
@@ -1838,7 +1956,7 @@ export default function App() {
                   className="cg-btn-accent"
                 >
                   <Zap size={14} />
-                  Run CI Check
+                  Run Check
                 </button>
               </div>
             </div>
@@ -1873,14 +1991,10 @@ export default function App() {
                   <Activity size={24} />
                 </div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  No CI checks recorded yet
+                  No checks yet
                 </h2>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
-                  Trigger a check from the dashboard or run{" "}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                    node scripts/demo-e2e.js
-                  </code>
-                  .
+                  Run a check to see breaking changes and which consumers are affected.
                 </p>
                 <div className="mt-6">
                   <button
@@ -1889,7 +2003,7 @@ export default function App() {
                     className="cg-btn-accent"
                   >
                     <Zap size={14} />
-                    Run CI Check
+                    Run Check
                   </button>
                 </div>
               </div>
@@ -1976,13 +2090,13 @@ export default function App() {
                                   className="border-t border-slate-200 bg-slate-50/90 px-5 py-4"
                                 >
                                   <div className="mb-3 text-xs font-semibold tracking-wider text-slate-500 uppercase">
-                                    Field Diff & Consumer Impact
+                                    Changes
                                   </div>
 
                                   {chk.diff_result.changes.length === 0 ? (
                                     <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
                                       <Check size={15} />
-                                      No breaking changes or field drift detected.
+                                      No breaking changes found.
                                     </div>
                                   ) : (
                                     <div className="space-y-2.5">
@@ -2056,8 +2170,8 @@ export default function App() {
       <Modal
         open={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
-        title="Register Microservice"
-        subtitle="Add a producer or consumer service to your registry."
+        title="Add Service"
+        subtitle="Add a service to your workspace."
         icon={Server}
       >
         <form onSubmit={handleRegisterService} className="space-y-4">
@@ -2103,8 +2217,8 @@ export default function App() {
       <Modal
         open={showPublishModal}
         onClose={() => setShowPublishModal(false)}
-        title="Publish Contract Schema"
-        subtitle="Store a versioned HTTP or event payload contract."
+        title="Publish Contract"
+        subtitle="Save a new schema version for an endpoint."
         icon={FileCode}
         maxWidth="max-w-xl"
       >
@@ -2193,8 +2307,8 @@ export default function App() {
       <Modal
         open={showConsumerModal}
         onClose={() => setShowConsumerModal(false)}
-        title="Report Consumer Usage"
-        subtitle="Record which fields a downstream service reads."
+        title="Add Consumer"
+        subtitle="Record which fields another service reads."
         icon={Users}
       >
         <form onSubmit={handleReportConsumerUsage} className="space-y-4">
@@ -2287,8 +2401,8 @@ export default function App() {
       <Modal
         open={showCheckModal}
         onClose={() => setShowCheckModal(false)}
-        title="Run CI Contract Check"
-        subtitle="Diff a proposed schema against the latest version and active consumers."
+        title="Run Schema Check"
+        subtitle="Check a proposed update against active consumers."
         icon={Zap}
         maxWidth="max-w-xl"
       >
@@ -2377,7 +2491,7 @@ export default function App() {
         open={showAccountModal}
         onClose={() => setShowAccountModal(false)}
         title="Workspace & API Key"
-        subtitle="Manage your isolated registry, API key, and demo accounts."
+        subtitle="Manage your account, API key, and demo workspaces."
         icon={SlidersHorizontal}
       >
         <div className="space-y-5">
@@ -2406,9 +2520,7 @@ export default function App() {
             {/* API Key */}
             <div className="mt-4 border-t border-slate-200 pt-3.5">
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-700">
-                  Personal API Key (SDK & CI/CD)
-                </span>
+                <span className="text-xs font-medium text-slate-700">API Key</span>
                 <button
                   type="button"
                   onClick={handleRegenerateKey}
@@ -2611,6 +2723,154 @@ export default function App() {
         </div>
       </Modal>
 
+      {/* MODAL 6: IMPORT FROM GITHUB */}
+      <Modal
+        open={showGitHubModal}
+        onClose={() => setShowGitHubModal(false)}
+        title="Import from GitHub"
+        subtitle="Connect GitHub to import repositories and auto-scan OpenAPI or contracts.json."
+        icon={GitBranch}
+        maxWidth="max-w-xl"
+      >
+        {!githubStatus.connected ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+              {githubStatus.configured ? (
+                <p>
+                  Connect your GitHub account to browse your repositories and automatically extract
+                  schemas from <code className="rounded bg-white px-1.5 py-0.5 text-xs">openapi.json</code>,{" "}
+                  <code className="rounded bg-white px-1.5 py-0.5 text-xs">swagger.json</code>, or{" "}
+                  <code className="rounded bg-white px-1.5 py-0.5 text-xs">contracts.json</code>.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <p className="font-medium text-slate-800">GitHub OAuth is not configured yet.</p>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    Create a GitHub OAuth App with callback{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5">
+                      http://localhost:4000/auth/github/callback
+                    </code>{" "}
+                    and set <code className="rounded bg-white px-1.5 py-0.5">GITHUB_CLIENT_ID</code>{" "}
+                    and <code className="rounded bg-white px-1.5 py-0.5">GITHUB_CLIENT_SECRET</code>{" "}
+                    in <code className="rounded bg-white px-1.5 py-0.5">.env</code>, then restart
+                    the server.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowGitHubModal(false)}
+                className="cg-btn-secondary"
+              >
+                Close
+              </button>
+              {githubStatus.configured && (
+                <a href="/api/github/connect" className="cg-btn-primary">
+                  <GitBranch size={14} />
+                  Connect GitHub
+                </a>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-xs text-slate-700">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span>
+                  Connected as <strong className="font-semibold">@{githubStatus.username}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fetchGitHubRepos}
+                  className="cg-btn-ghost px-2 py-1 text-xs"
+                >
+                  <RefreshCw size={12} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectGitHub}
+                  className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search
+                size={14}
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                placeholder="Search repositories..."
+                value={githubRepoSearch}
+                onChange={(e) => setGithubRepoSearch(e.target.value)}
+                className="cg-input py-1.5 pl-8 text-xs"
+              />
+            </div>
+
+            <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+              {githubReposLoading ? (
+                <div className="space-y-2 p-4">
+                  <div className="cg-skeleton h-10 w-full" />
+                  <div className="cg-skeleton h-10 w-full" />
+                </div>
+              ) : (
+                githubRepos
+                  .filter(
+                    (r) =>
+                      !githubRepoSearch.trim() ||
+                      r.fullName.toLowerCase().includes(githubRepoSearch.trim().toLowerCase())
+                  )
+                  .map((repo) => {
+                    const isScanning = scanningRepoId === repo.id;
+                    return (
+                      <div
+                        key={repo.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-mono text-xs font-semibold text-slate-900">
+                              {repo.fullName}
+                            </span>
+                            {repo.private && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                                Private
+                              </span>
+                            )}
+                          </div>
+                          {repo.description && (
+                            <p className="truncate text-[11px] text-slate-500">{repo.description}</p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isScanning}
+                          onClick={() => handleScanGitHubRepo(repo, "publish")}
+                          className="cg-btn-primary shrink-0 px-2.5 py-1.5 text-xs"
+                        >
+                          <Download size={12} />
+                          {isScanning ? "Scanning..." : "Import"}
+                        </button>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* INTERACTIVE GUIDE & SPOTLIGHT */}
       <FeatureChecklist
         isOpen={showChecklist}
@@ -2645,6 +2905,7 @@ export default function App() {
           showPublishModal ||
           showConsumerModal ||
           showCheckModal ||
+          showGitHubModal ||
           showAccountModal
         }
         checklistProgress={checklistProgress}
