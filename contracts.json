@@ -1,0 +1,24 @@
+[
+  {
+    "service": "user-service",
+    "endpoint": "GET /users/:id",
+    "interactionType": "http_response",
+    "version": "1.0.1",
+    "fields": [
+      { "name": "id", "type": "string", "required": true },
+      { "name": "email", "type": "string", "required": true },
+      { "name": "name", "type": "string", "required": true },
+      {
+        "name": "address",
+        "type": "object",
+        "required": true,
+        "children": [
+          { "name": "street", "type": "string", "required": true },
+          { "name": "city", "type": "string", "required": true },
+          { "name": "zip", "type": "string", "required": true },
+          { "name": "country", "type": "string", "required": false }
+        ]
+      }
+    ]
+  }
+]
