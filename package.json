@@ -1,0 +1,38 @@
+{
+  "name": "contract-guard",
+  "version": "1.0.0",
+  "description": "Usage-aware contract-testing and schema-drift detection platform for microservices",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "worker": "node --watch src/workers/notificationWorker.js",
+    "ci:check": "node ci/check-contracts.js"
+  },
+  "keywords": [
+    "contract-testing",
+    "schema-drift",
+    "microservices",
+    "breaking-changes"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "bullmq": "^5.41.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ioredis": "^5.5.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.13.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.6"
+  }
+}
