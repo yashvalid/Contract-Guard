@@ -1,7 +1,18 @@
-import { describe, it, expect } from "vitest";
-import { generateApiKey, generateToken, verifyToken } from "../src/auth/service.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  generateApiKey,
+  generateToken,
+  verifyToken,
+  updateChecklistProgress,
+  getUserById,
+} from "../src/auth/service.js";
+import { pool } from "../src/db/index.js";
 
 describe("Auth Service Unit Tests", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("generates valid unique API keys with cg_live_ prefix", () => {
     const key1 = generateApiKey();
     const key2 = generateApiKey();
@@ -34,10 +45,30 @@ describe("Auth Service Unit Tests", () => {
   });
 
   it("updates and retrieves checklist progress per user", async () => {
-    const { updateChecklistProgress, getUserById } = await import("../src/auth/service.js");
     const demoUserId = "00000000-0000-0000-0000-000000000001";
+    let storedProgress = {};
+    let storedCompleted = false;
 
-    // 1. Update checklist progress in DB
+    vi.spyOn(pool, "query").mockImplementation(async (sql, params) => {
+      if (sql.includes("UPDATE users")) {
+        storedProgress = JSON.parse(params[0]);
+        storedCompleted = Boolean(params[1]);
+      }
+      return {
+        rows: [
+          {
+            id: demoUserId,
+            name: "Demo User",
+            email: "demo@contractguard.io",
+            api_key: "cg_live_test",
+            checklist_progress: storedProgress,
+            checklist_completed: storedCompleted,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      };
+    });
+
     const updated = await updateChecklistProgress(demoUserId, {
       items: { register_service: true, publish_contract: true },
       completed: false,
@@ -45,19 +76,16 @@ describe("Auth Service Unit Tests", () => {
     expect(updated.checklistProgress).toEqual({ register_service: true, publish_contract: true });
     expect(updated.checklistCompleted).toBe(false);
 
-    // 2. Fetch directly by ID from DB
     const fetched = await getUserById(demoUserId);
     expect(fetched.checklistProgress).toEqual({ register_service: true, publish_contract: true });
     expect(fetched.checklistCompleted).toBe(false);
 
-    // 3. Mark completed in DB
     const completedRes = await updateChecklistProgress(demoUserId, {
       items: { register_service: true, publish_contract: true },
       completed: true,
     });
     expect(completedRes.checklistCompleted).toBe(true);
 
-    // 4. Reset checklist in DB
     const resetRes = await updateChecklistProgress(demoUserId, {
       items: {},
       completed: false,

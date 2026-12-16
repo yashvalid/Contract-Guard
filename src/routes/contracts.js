@@ -144,7 +144,7 @@ contractRouter.post("/check", async (req, res) => {
     }
     const { service, endpoint, interactionType, newVersion, fields, triggeredBy } = parse.data;
 
-    const oldSchema = await getLatestContract(req.user.id, service, endpoint);
+    const oldSchema = await getLatestContract(req.user.id, service, endpoint, interactionType);
     const consumers = await getConsumerUsageForProducer(req.user.id, service);
 
     const actualInteractionType =

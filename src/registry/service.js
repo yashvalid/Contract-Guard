@@ -24,21 +24,27 @@ export async function publishContract(userId, serviceName, endpoint, interaction
   const res = await pool.query(
     `INSERT INTO contracts (service_id, endpoint, interaction_type, version, schema)
      VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (service_id, endpoint, version) DO UPDATE SET schema = EXCLUDED.schema
+     ON CONFLICT (service_id, endpoint, interaction_type, version) DO UPDATE SET schema = EXCLUDED.schema
      RETURNING *`,
     [service.id, endpoint, interactionType, version, JSON.stringify(contractSchema)]
   );
   return { ...res.rows[0], service_name: serviceName };
 }
 
-export async function getLatestContract(userId, serviceName, endpoint) {
-  const res = await pool.query(
-    `SELECT c.schema FROM contracts c
+export async function getLatestContract(userId, serviceName, endpoint, interactionType) {
+  const params = [userId, serviceName, endpoint];
+  let query = `SELECT c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3
-     ORDER BY c.created_at DESC LIMIT 1`,
-    [userId, serviceName, endpoint]
-  );
+     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3`;
+
+  if (interactionType) {
+    params.push(interactionType);
+    query += ` AND c.interaction_type = $${params.length}`;
+  }
+
+  query += ` ORDER BY c.created_at DESC LIMIT 1`;
+
+  const res = await pool.query(query, params);
   if (res.rows.length === 0) return null;
   return typeof res.rows[0].schema === "string"
     ? JSON.parse(res.rows[0].schema)
@@ -52,8 +58,10 @@ export async function reportConsumerUsage(userId, consumerService, producerServi
   const res = await pool.query(
     `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, fields_used, last_reported_at)
      VALUES ($1, $2, $3, $4, $5, now())
-     ON CONFLICT (consumer_service_id, producer_service_id, endpoint)
-     DO UPDATE SET fields_used = EXCLUDED.fields_used, last_reported_at = now()
+     ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type)
+     DO UPDATE SET
+       fields_used = (SELECT ARRAY(SELECT DISTINCT unnest(consumer_usage.fields_used || EXCLUDED.fields_used))),
+       last_reported_at = now()
      RETURNING *`,
     [consumer.id, producer.id, endpoint, interactionType, fieldsUsed]
   );
@@ -95,7 +103,15 @@ export async function recordCheck(userId, serviceName, endpoint, fromVersion, to
 }
 
 export async function listServices(userId) {
-  const res = await pool.query(`SELECT * FROM services WHERE user_id = $1 ORDER BY name ASC`, [userId]);
+  const res = await pool.query(
+    `SELECT s.*,
+            (SELECT COUNT(*)::int FROM contracts c WHERE c.service_id = s.id) AS contract_count,
+            (SELECT COUNT(*)::int FROM consumer_usage u WHERE u.producer_service_id = s.id) AS consumer_count
+     FROM services s
+     WHERE s.user_id = $1
+     ORDER BY s.name ASC`,
+    [userId]
+  );
   return res.rows;
 }
 

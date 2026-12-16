@@ -4,31 +4,29 @@ export class ContractGuardHttpSdk {
   constructor(options = {}) {
     this.consumerService = options.consumerService;
     this.registryUrl = options.registryUrl || "http://localhost:4000";
-    this.apiKey = options.apiKey || "cg_secret_key_123";
+    this.apiKey = options.apiKey || process.env.API_KEY || "";
     this.usageBuffer = new Map();
 
-    const flushInterval = options.flushIntervalMs || 60000;
+    const flushInterval = options.flushIntervalMs ?? 60000;
     if (flushInterval > 0) {
       this.timer = setInterval(() => this.flush(), flushInterval);
       if (this.timer.unref) this.timer.unref();
     }
 
-    process.on("beforeExit", async () => {
+    this._onBeforeExit = async () => {
       await this.flush();
-    });
+    };
+    process.on("beforeExit", this._onBeforeExit);
   }
 
   /**
    * Wraps an HTTP response JSON payload in a tracking proxy.
-   * Access to any property on the returned object is recorded automatically.
+   * Access to any property is recorded directly into the buffer (no per-request timers).
    */
   trackResponse(producerService, endpoint, responseData) {
     if (typeof responseData !== "object" || responseData === null) {
       return responseData;
     }
-
-    const tracker = new UsageTracker();
-    const proxyObj = tracker.createProxy(responseData);
 
     const key = `${producerService}:${endpoint}`;
     let bufferItem = this.usageBuffer.get(key);
@@ -37,16 +35,8 @@ export class ContractGuardHttpSdk {
       this.usageBuffer.set(key, bufferItem);
     }
 
-    const existingSet = bufferItem.paths;
-    const updatePaths = () => {
-      for (const p of tracker.getPaths()) {
-        existingSet.add(p);
-      }
-    };
-
-    setInterval(updatePaths, 1000).unref();
-
-    return proxyObj;
+    const tracker = new UsageTracker(bufferItem.paths);
+    return tracker.createProxy(responseData);
   }
 
   /**
@@ -67,7 +57,7 @@ export class ContractGuardHttpSdk {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "x-api-key": this.apiKey,
+            ...(this.apiKey ? { "x-api-key": this.apiKey } : {}),
           },
           body: JSON.stringify({
             consumerService: this.consumerService,
@@ -78,7 +68,9 @@ export class ContractGuardHttpSdk {
           }),
         });
 
-        if (!res.ok) {
+        if (res.ok) {
+          item.paths.clear();
+        } else {
           console.warn(`[ContractGuard SDK] Flush failed with status ${res.status}`);
         }
       } catch (err) {
@@ -90,6 +82,11 @@ export class ContractGuardHttpSdk {
   destroy() {
     if (this.timer) {
       clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this._onBeforeExit) {
+      process.off("beforeExit", this._onBeforeExit);
+      this._onBeforeExit = null;
     }
   }
 }
