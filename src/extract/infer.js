@@ -1,0 +1,107 @@
+function detectValueType(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  const t = typeof value;
+  if (t === "string" || t === "number" || t === "boolean" || t === "object") {
+    return t;
+  }
+  return "string";
+}
+
+function inferFieldFromValues(name, values, totalParentSamples) {
+  const presentCount = values.length;
+  const required = presentCount === totalParentSamples;
+  const hasNull = values.some((v) => v === null);
+  const nonNullValues = values.filter((v) => v !== null && v !== undefined);
+
+  if (nonNullValues.length === 0) {
+    return {
+      name,
+      type: "null",
+      required,
+      ...(hasNull ? { nullable: true } : {}),
+    };
+  }
+
+  const primaryType = detectValueType(nonNullValues[0]);
+  const field = {
+    name,
+    type: primaryType,
+    required,
+    ...(hasNull ? { nullable: true } : {}),
+  };
+
+  if (primaryType === "object") {
+    const objectSamples = nonNullValues.filter(
+      (v) => typeof v === "object" && v !== null && !Array.isArray(v)
+    );
+    const children = inferFieldsFromSamples(objectSamples);
+    if (children.length > 0) {
+      field.children = children;
+    }
+  } else if (primaryType === "array") {
+    const allElements = [];
+    for (const arr of nonNullValues) {
+      if (Array.isArray(arr)) {
+        for (const el of arr) allElements.push(el);
+      }
+    }
+    if (allElements.length > 0) {
+      field.items = inferFieldFromValues("items", allElements, allElements.length);
+    }
+  }
+
+  return field;
+}
+
+/**
+ * Infers ContractGuard schema fields from one or more observed JSON object payloads.
+ * - A field present in every sample is marked `required: true`; omitted in any sample -> `required: false`.
+ * - A field that is `null` in any sample is marked `nullable: true`.
+ */
+export function inferFieldsFromSamples(samples) {
+  const validObjects = (Array.isArray(samples) ? samples : [samples]).filter(
+    (s) => typeof s === "object" && s !== null && !Array.isArray(s)
+  );
+
+  if (validObjects.length === 0) return [];
+
+  const valuesByKey = new Map();
+  for (const obj of validObjects) {
+    for (const [key, val] of Object.entries(obj)) {
+      if (val === undefined) continue;
+      if (!valuesByKey.has(key)) valuesByKey.set(key, []);
+      valuesByKey.get(key).push(val);
+    }
+  }
+
+  const fields = [];
+  for (const [key, values] of valuesByKey.entries()) {
+    fields.push(inferFieldFromValues(key, values, validObjects.length));
+  }
+  return fields;
+}
+
+export function inferFieldsFromPayload(payload) {
+  if (Array.isArray(payload)) {
+    const itemObjects = payload.filter(
+      (s) => typeof s === "object" && s !== null && !Array.isArray(s)
+    );
+    if (itemObjects.length > 0) {
+      return inferFieldsFromSamples(itemObjects);
+    }
+    return [];
+  }
+  return inferFieldsFromSamples([payload]);
+}
+
+/**
+ * Normalizes concrete URL path segments (UUIDs, numeric IDs) into parameterized routes.
+ */
+export function normalizeRoutePath(rawPath) {
+  if (!rawPath || typeof rawPath !== "string") return "/";
+  const clean = rawPath.split("?")[0];
+  return clean
+    .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, "/:id")
+    .replace(/\/\d+(?=\/|$)/g, "/:id");
+}

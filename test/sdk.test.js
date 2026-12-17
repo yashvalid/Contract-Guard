@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { UsageTracker, ContractGuardHttpSdk, ContractGuardEventSdk } from "../sdk/index.js";
+import {
+  UsageTracker,
+  ContractGuardHttpSdk,
+  ContractGuardEventSdk,
+  ContractGuardProducerSdk,
+} from "../sdk/index.js";
+import { inferFieldsFromSamples, normalizeRoutePath } from "../src/extract/infer.js";
 
 describe("ContractGuard SDK", () => {
   afterEach(() => {
@@ -92,5 +98,84 @@ describe("ContractGuard SDK", () => {
       fieldsUsed: ["orderId", "total"],
     });
     sdk.destroy();
+  });
+
+  it("inferFieldsFromSamples infers required, optional, nullable, nested objects, and arrays", () => {
+    const fields = inferFieldsFromSamples([
+      {
+        id: "u_1",
+        email: "a@b.com",
+        nickname: null,
+        address: { city: "NYC", zip: "10001" },
+        orders: [{ id: "o_1", total: 50 }],
+      },
+      {
+        id: "u_2",
+        email: "c@d.com",
+        nickname: "cece",
+        bio: "hello",
+        address: { city: "LA" },
+        orders: [{ id: "o_2", total: 20 }],
+      },
+    ]);
+
+    const byName = Object.fromEntries(fields.map((f) => [f.name, f]));
+    expect(byName.id).toEqual({ name: "id", type: "string", required: true });
+    expect(byName.nickname).toEqual({
+      name: "nickname",
+      type: "string",
+      required: true,
+      nullable: true,
+    });
+    expect(byName.bio).toEqual({ name: "bio", type: "string", required: false });
+    expect(byName.address.children.find((c) => c.name === "zip").required).toBe(false);
+    expect(byName.orders.items.children.map((c) => c.name)).toEqual(["id", "total"]);
+    expect(normalizeRoutePath("/users/42/orders/550e8400-e29b-41d4-a716-446655440000?a=1")).toBe(
+      "/users/:id/orders/:id"
+    );
+  });
+
+  it("ContractGuardProducerSdk.expressMiddleware auto-infers and publishes contracts", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue({ ok: true, json: async () => ({ id: "c_1", version: "1.0.0" }) });
+
+    const producer = new ContractGuardProducerSdk({
+      service: "user-service",
+      version: "1.0.0",
+      registryUrl: "http://registry.test",
+      apiKey: "cg_live_test",
+      flushIntervalMs: 0,
+    });
+
+    const mw = producer.expressMiddleware();
+    const req = { method: "GET", originalUrl: "/users/99" };
+    const res = {
+      statusCode: 200,
+      json: vi.fn((body) => body),
+    };
+    const next = vi.fn();
+
+    mw(req, res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+
+    res.json({ id: "u_99", email: "user@test.io", active: true });
+    await producer.flush();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, reqInit] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://registry.test/contracts");
+    expect(JSON.parse(reqInit.body)).toEqual({
+      service: "user-service",
+      endpoint: "GET /users/:id",
+      interactionType: "http_response",
+      version: "1.0.0",
+      fields: [
+        { name: "id", type: "string", required: true },
+        { name: "email", type: "string", required: true },
+        { name: "active", type: "boolean", required: true },
+      ],
+    });
+    producer.destroy();
   });
 });
