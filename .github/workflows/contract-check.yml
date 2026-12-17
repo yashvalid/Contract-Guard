@@ -10,6 +10,9 @@ jobs:
   check-contracts:
     name: Run Tests & Usage-Aware Contract Check
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
 
     services:
       postgres:
@@ -76,4 +79,5 @@ jobs:
           API_KEY: ${{ secrets.CONTRACTGUARD_API_KEY || 'cg_secret_key_123' }}
           CONTRACTS_FILE: ./contracts.json
           PUBLISH_ON_PASS: ${{ github.event_name == 'push' && 'true' || 'false' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run ci:check

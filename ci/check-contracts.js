@@ -38,6 +38,7 @@ async function runCiCheck() {
 
   console.log(`Found ${contractsToTest.length} contract definition(s) to evaluate.`);
   let hasFailures = false;
+  const results = [];
 
   const triggeredBy = process.env.GITHUB_SHA
     ? `${process.env.GITHUB_REF_NAME || process.env.GITHUB_REF || "CI"} (${process.env.GITHUB_SHA.slice(0, 7)})`
@@ -74,6 +75,7 @@ async function runCiCheck() {
       }
 
       const diffResult = await response.json();
+      results.push({ contract, diffResult });
 
       if (diffResult.verdict === "fail") {
         hasFailures = true;
@@ -106,6 +108,8 @@ async function runCiCheck() {
       hasFailures = true;
     }
   }
+
+  await postPullRequestComment(results, hasFailures);
 
   if (hasFailures) {
     console.error(`\nCI Check FAILED. One or more contracts contain breaking changes.`);
@@ -141,6 +145,61 @@ async function runCiCheck() {
 
   console.log(`\nAll contract checks PASSED cleanly.`);
   process.exit(0);
+}
+
+async function postPullRequestComment(results, hasFailures) {
+  const token = process.env.GITHUB_TOKEN;
+  const repo = process.env.GITHUB_REPOSITORY;
+  const refMatch = (process.env.GITHUB_REF || "").match(/^refs\/pull\/(\d+)\//);
+  const prNumber = process.env.GITHUB_PR_NUMBER || (refMatch ? refMatch[1] : null);
+
+  if (!token || !repo || !prNumber || results.length === 0) return;
+
+  const lines = [
+    `## ContractGuard Check: ${hasFailures ? "FAIL (Breaking Changes)" : "PASS"}`,
+    "",
+    "| Service | Endpoint | Version | Verdict | Breaking Details |",
+    "| :--- | :--- | :--- | :---: | :--- |",
+  ];
+
+  for (const { contract, diffResult } of results) {
+    const breaking = (diffResult.changes || []).filter((c) => c.severity === "breaking");
+    const detail =
+      breaking.length > 0
+        ? breaking
+            .map(
+              (c) =>
+                `\`${c.path}\` (${c.kind}${
+                  c.affectedConsumers?.length ? `: ${c.affectedConsumers.join(", ")}` : ""
+                })`
+            )
+            .join("<br>")
+        : "No breaking changes";
+
+    lines.push(
+      `| \`${contract.service}\` | \`${contract.endpoint}\` | \`${diffResult.fromVersion || "none"} -> ${contract.version}\` | **${diffResult.verdict.toUpperCase()}** | ${detail} |`
+    );
+  }
+
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${prNumber}/comments`, {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "User-Agent": "ContractGuard-CI",
+      },
+      body: JSON.stringify({ body: lines.join("\n") }),
+    });
+    if (res.ok) {
+      console.log(`Posted ContractGuard summary comment to PR #${prNumber}.`);
+    } else {
+      console.warn(`Could not post PR comment (HTTP ${res.status}).`);
+    }
+  } catch (err) {
+    console.warn(`Could not post PR comment: ${err.message}`);
+  }
 }
 
 runCiCheck();
