@@ -38,6 +38,8 @@ import {
   Terminal,
   GitBranch,
   Download,
+  Trash2,
+  Bell,
 } from "lucide-react";
 import FeatureChecklist from "./FeatureChecklist.jsx";
 
@@ -149,6 +151,41 @@ function Toast({ toast, onDismiss }) {
   );
 }
 
+function inferFieldNode(name, value) {
+  if (value === null) return { name, type: "null", required: true, nullable: true };
+  if (Array.isArray(value)) {
+    const first = value.find((v) => v !== undefined);
+    return {
+      name,
+      type: "array",
+      required: true,
+      ...(first !== undefined ? { items: inferFieldNode("items", first) } : {}),
+    };
+  }
+  const t = typeof value;
+  if (t === "object") {
+    const children = Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => inferFieldNode(k, v));
+    return { name, type: "object", required: true, ...(children.length ? { children } : {}) };
+  }
+  return {
+    name,
+    type: ["string", "number", "boolean"].includes(t) ? t : "string",
+    required: true,
+  };
+}
+
+function inferSchemaFieldsFromSample(payload) {
+  const target = Array.isArray(payload)
+    ? payload.find((el) => el && typeof el === "object" && !Array.isArray(el))
+    : payload;
+  if (!target || typeof target !== "object" || Array.isArray(target)) return [];
+  return Object.entries(target)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => inferFieldNode(k, v));
+}
+
 function SchemaFieldsEditor({
   mode,
   setMode,
@@ -159,10 +196,33 @@ function SchemaFieldsEditor({
   label,
   addLabel,
 }) {
+  const [sampleInput, setSampleInput] = useState(
+    '{\n  "id": "usr_123",\n  "email": "alex@company.com",\n  "plan": "pro",\n  "active": true\n}'
+  );
+  const [inferError, setInferError] = useState("");
+
   const addRow = () => setFields((prev) => [...prev, { name: "", type: "string", required: true }]);
   const updateRow = (idx, key, val) =>
     setFields((prev) => prev.map((item, i) => (i === idx ? { ...item, [key]: val } : item)));
   const removeRow = (idx) => setFields((prev) => prev.filter((_, i) => i !== idx));
+
+  const handleInfer = () => {
+    setInferError("");
+    try {
+      const parsed = JSON.parse(sampleInput);
+      const inferred = inferSchemaFieldsFromSample(parsed);
+      if (inferred.length === 0) {
+        setInferError("Paste a JSON object (or array of objects) with at least one field.");
+        return;
+      }
+      const hasNested = inferred.some((f) => f.children || f.items);
+      setFields(inferred);
+      setJsonText(JSON.stringify(inferred, null, 2));
+      setMode(hasNested ? "json" : "builder");
+    } catch (err) {
+      setInferError(`Invalid JSON: ${err.message}`);
+    }
+  };
 
   return (
     <div>
@@ -182,6 +242,17 @@ function SchemaFieldsEditor({
           </button>
           <button
             type="button"
+            onClick={() => setMode("sample")}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              mode === "sample"
+                ? "bg-white text-slate-900 shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            From Sample
+          </button>
+          <button
+            type="button"
             onClick={() => setMode("json")}
             className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               mode === "json"
@@ -194,7 +265,30 @@ function SchemaFieldsEditor({
         </div>
       </div>
 
-      {mode === "builder" ? (
+      {mode === "sample" ? (
+        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <p className="text-xs text-slate-500">
+            Paste any real API response JSON and ContractGuard will infer the schema fields automatically.
+          </p>
+          <textarea
+            rows={5}
+            value={sampleInput}
+            onChange={(e) => setSampleInput(e.target.value)}
+            className="cg-input font-mono text-xs leading-relaxed"
+          />
+          {inferError && <p className="text-xs font-medium text-rose-600">{inferError}</p>}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleInfer}
+              className="cg-btn-accent px-3 py-1.5 text-xs"
+            >
+              <Sparkles size={13} />
+              Infer Schema
+            </button>
+          </div>
+        </div>
+      ) : mode === "builder" ? (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {fields.map((field, idx) => (
             <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -277,8 +371,10 @@ export default function App() {
   const [checks, setChecks] = useState([]);
   const [selectedService, setSelectedService] = useState("");
   const [contracts, setContracts] = useState([]);
+  const [serviceConsumers, setServiceConsumers] = useState([]);
   const [selectedContractIndex, setSelectedContractIndex] = useState(0);
-  const [schemaViewMode, setSchemaViewMode] = useState("table"); // "table" | "json"
+  const [compareContractIndex, setCompareContractIndex] = useState(1);
+  const [schemaViewMode, setSchemaViewMode] = useState("table"); // "table" | "compare" | "json"
   const [isLiveConnected, setIsLiveConnected] = useState(false);
   const [expandedCheckId, setExpandedCheckId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -301,7 +397,13 @@ export default function App() {
   const [githubRepos, setGithubRepos] = useState([]);
   const [githubReposLoading, setGithubReposLoading] = useState(false);
   const [githubRepoSearch, setGithubRepoSearch] = useState("");
+  const [githubSpecPath, setGithubSpecPath] = useState("");
   const [scanningRepoId, setScanningRepoId] = useState(null);
+
+  // Workspace Alert & TTL Settings
+  const [settingsWebhookUrl, setSettingsWebhookUrl] = useState("");
+  const [settingsTtlDays, setSettingsTtlDays] = useState(30);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [checklistProgress, setChecklistProgress] = useState({});
   const [checklistCompleted, setChecklistCompleted] = useState(false);
   const [tourActive, setTourActive] = useState(false);
@@ -696,6 +798,7 @@ export default function App() {
           owner: repo.owner,
           repo: repo.name,
           branch: repo.defaultBranch,
+          specPath: githubSpecPath.trim() || undefined,
           mode,
         }),
       });
@@ -763,15 +866,73 @@ export default function App() {
     }
   }, [checkServiceFilter, currentUser]);
 
+  async function handleSaveSettings(e) {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await apiFetch("/api/auth/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          alertWebhookUrl: settingsWebhookUrl.trim(),
+          consumerTtlDays: Number(settingsTtlDays) || 30,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCurrentUser(data.user);
+        showToast("Workspace settings saved.", "success");
+      } else {
+        showToast(data.error || "Failed to save settings.", "danger");
+      }
+    } catch (err) {
+      showToast(`Network error: ${err.message}`, "danger");
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleDeleteConsumerUsage(usageId) {
+    try {
+      const res = await apiFetch(`/api/consumers/${usageId}`, { method: "DELETE" });
+      if (res.ok) {
+        setServiceConsumers((prev) => prev.filter((c) => c.id !== usageId));
+        showToast("Consumer dependency removed.", "info");
+        fetchData();
+      } else {
+        const data = await res.json();
+        showToast(data.error || "Failed to remove consumer.", "danger");
+      }
+    } catch (err) {
+      showToast(`Network error: ${err.message}`, "danger");
+    }
+  }
+
+  useEffect(() => {
+    if (currentUser) {
+      setSettingsWebhookUrl(currentUser.alertWebhookUrl || "");
+      setSettingsTtlDays(currentUser.consumerTtlDays || 30);
+    }
+  }, [currentUser?.id, currentUser?.alertWebhookUrl, currentUser?.consumerTtlDays]);
+
   useEffect(() => {
     if (!selectedService || !isLiveConnected || !currentUser) return;
     apiFetch(`/api/services/${selectedService}/contracts`)
       .then((res) => res.json())
       .then((data) => {
-        setContracts(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        setContracts(list);
         setSelectedContractIndex(0);
+        setCompareContractIndex(list.length > 1 ? 1 : 0);
       })
       .catch((err) => console.error("Contracts fetch error:", err));
+
+    apiFetch(`/api/consumers?producer=${encodeURIComponent(selectedService)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        setServiceConsumers(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => console.error("Consumers fetch error:", err));
   }, [selectedService, isLiveConnected, currentUser]);
 
   // Handlers for API submissions
@@ -954,6 +1115,60 @@ export default function App() {
   const selectedContractFields = Array.isArray(selectedContract?.schema?.fields)
     ? selectedContract.schema.fields
     : [];
+
+  const endpointConsumers = useMemo(() => {
+    if (!selectedContract) return [];
+    const type = selectedContract.schema?.interactionType || selectedContract.interaction_type;
+    return serviceConsumers.filter(
+      (c) =>
+        c.endpoint === selectedContract.endpoint &&
+        (!c.interactionType || !type || c.interactionType === type)
+    );
+  }, [serviceConsumers, selectedContract]);
+
+  const versionDiffItems = useMemo(() => {
+    const base = contracts[compareContractIndex];
+    const next = selectedContract;
+    if (!base || !next || base.id === next.id) return [];
+    const oldFields = new Map((base.schema?.fields || []).map((f) => [f.name, f]));
+    const newFields = new Map((next.schema?.fields || []).map((f) => [f.name, f]));
+    const diffs = [];
+
+    for (const [name, oldF] of oldFields.entries()) {
+      const newF = newFields.get(name);
+      if (!newF) {
+        diffs.push({ name, kind: "removed", detail: `Removed (${oldF.type})` });
+      } else {
+        if (oldF.type !== newF.type) {
+          diffs.push({ name, kind: "changed", detail: `Type: ${oldF.type} -> ${newF.type}` });
+        }
+        if (Boolean(oldF.required) !== Boolean(newF.required)) {
+          diffs.push({
+            name,
+            kind: "changed",
+            detail: newF.required ? "Optional -> Required" : "Required -> Optional",
+          });
+        }
+        if (Boolean(oldF.nullable) !== Boolean(newF.nullable)) {
+          diffs.push({
+            name,
+            kind: "changed",
+            detail: newF.nullable ? "Non-null -> Nullable" : "Nullable -> Non-null",
+          });
+        }
+      }
+    }
+    for (const [name, newF] of newFields.entries()) {
+      if (!oldFields.has(name)) {
+        diffs.push({
+          name,
+          kind: "added",
+          detail: `Added (${newF.type}, ${newF.required ? "required" : "optional"})`,
+        });
+      }
+    }
+    return diffs;
+  }, [contracts, selectedContract, compareContractIndex]);
 
   const copySelectedSchema = () => {
     if (!selectedContract) return;
@@ -1647,18 +1862,18 @@ export default function App() {
                     <div className="mb-4 grid grid-cols-2 gap-3 rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-2.5">
                       <div>
                         <div className="text-[10px] font-medium tracking-wider text-slate-400 uppercase">
-                          Service ID
+                          Contracts
                         </div>
-                        <div className="mt-0.5 font-mono text-xs font-medium text-slate-700">
-                          {service.id ? service.id.substring(0, 8) : "—"}
+                        <div className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                          {service.contract_count ?? 0}
                         </div>
                       </div>
                       <div>
                         <div className="text-[10px] font-medium tracking-wider text-slate-400 uppercase">
-                          Created
+                          Consumers
                         </div>
-                        <div className="mt-0.5 font-mono text-xs font-medium text-slate-700">
-                          {new Date(service.created_at).toLocaleDateString()}
+                        <div className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                          {service.consumer_count ?? 0}
                         </div>
                       </div>
                     </div>
@@ -1837,6 +2052,20 @@ export default function App() {
                           <Table2 size={13} />
                           Fields
                         </button>
+                        {contracts.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setSchemaViewMode("compare")}
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                              schemaViewMode === "compare"
+                                ? "bg-white text-slate-900 shadow-2xs"
+                                : "text-slate-600 hover:text-slate-900"
+                            }`}
+                          >
+                            <GitCompare size={13} />
+                            Compare
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSchemaViewMode("json")}
@@ -1867,7 +2096,57 @@ export default function App() {
                   </div>
 
                   <div className="p-5">
-                    {schemaViewMode === "table" && selectedContractFields.length > 0 ? (
+                    {schemaViewMode === "compare" && contracts.length > 1 ? (
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span>Compare</span>
+                          <select
+                            value={compareContractIndex}
+                            onChange={(e) => setCompareContractIndex(Number(e.target.value))}
+                            className="cg-input w-auto py-1 font-mono text-xs"
+                          >
+                            {contracts.map((c, idx) => (
+                              <option key={c.id} value={idx}>
+                                v{c.version} ({c.endpoint})
+                              </option>
+                            ))}
+                          </select>
+                          <ArrowRight size={13} className="text-slate-400" />
+                          <span className="rounded bg-indigo-50 px-2 py-1 font-mono font-semibold text-indigo-700">
+                            v{selectedContract?.version}
+                          </span>
+                        </div>
+
+                        {versionDiffItems.length === 0 ? (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+                            No top-level field differences between these versions.
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {versionDiffItems.map((item, idx) => (
+                              <div
+                                key={idx}
+                                className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                  item.kind === "removed"
+                                    ? "border-rose-200 bg-rose-50/50 text-rose-800"
+                                    : item.kind === "added"
+                                    ? "border-emerald-200 bg-emerald-50/50 text-emerald-800"
+                                    : "border-amber-200 bg-amber-50/50 text-amber-900"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
+                                    {item.kind}
+                                  </span>
+                                  <code className="font-semibold">{item.name}</code>
+                                </div>
+                                <span>{item.detail}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : schemaViewMode === "table" && selectedContractFields.length > 0 ? (
                       <div className="overflow-x-auto rounded-lg border border-slate-200">
                         <table className="w-full border-collapse text-left text-sm">
                           <thead>
@@ -1875,33 +2154,59 @@ export default function App() {
                               <th className="px-4 py-2.5">Field</th>
                               <th className="px-4 py-2.5">Type</th>
                               <th className="px-4 py-2.5">Requirement</th>
+                              <th className="px-4 py-2.5">Used By</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {selectedContractFields.map((field, idx) => (
-                              <tr key={idx} className="hover:bg-slate-50/70">
-                                <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-900">
-                                  {field.name}
-                                </td>
-                                <td className="px-4 py-2.5">
-                                  <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
-                                    {field.type}
-                                    {field.nullable ? " | null" : ""}
-                                  </span>
-                                </td>
-                                <td className="px-4 py-2.5">
-                                  {field.required ? (
-                                    <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-                                      Required
+                            {selectedContractFields.map((field, idx) => {
+                              const readers = endpointConsumers
+                                .filter((c) =>
+                                  (c.fieldsUsed || []).some(
+                                    (u) => u === field.name || u.startsWith(`${field.name}.`)
+                                  )
+                                )
+                                .map((c) => c.consumerService);
+                              return (
+                                <tr key={idx} className="hover:bg-slate-50/70">
+                                  <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-900">
+                                    {field.name}
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
+                                      {field.type}
+                                      {field.nullable ? " | null" : ""}
                                     </span>
-                                  ) : (
-                                    <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-                                      Optional
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    {field.required ? (
+                                      <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                                        Required
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                                        Optional
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    {readers.length > 0 ? (
+                                      <div className="flex flex-wrap gap-1">
+                                        {readers.map((r) => (
+                                          <span
+                                            key={r}
+                                            className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-700"
+                                          >
+                                            {r}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">Unused</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1909,6 +2214,48 @@ export default function App() {
                       <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
                         {JSON.stringify(selectedContract?.schema || selectedContract, null, 2)}
                       </pre>
+                    )}
+
+                    {/* Active Consumers for this Service */}
+                    {serviceConsumers.length > 0 && (
+                      <div className="mt-6 border-t border-slate-200 pt-5">
+                        <h3 className="mb-3 text-xs font-semibold tracking-wider text-slate-500 uppercase">
+                          Active Consumers ({serviceConsumers.length})
+                        </h3>
+                        <div className="space-y-2">
+                          {serviceConsumers.map((c) => (
+                            <div
+                              key={c.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-slate-900">
+                                  {c.consumerService}
+                                </span>
+                                <code className="text-slate-500">{c.endpoint}</code>
+                                <div className="flex flex-wrap gap-1">
+                                  {(c.fieldsUsed || []).map((f) => (
+                                    <span
+                                      key={f}
+                                      className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-700 ring-1 ring-slate-200"
+                                    >
+                                      {f}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteConsumerUsage(c.id)}
+                                title="Remove consumer usage"
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -2547,6 +2894,53 @@ export default function App() {
               </div>
             </div>
 
+            {/* Alerts & Consumer TTL Settings */}
+            <form
+              onSubmit={handleSaveSettings}
+              className="mt-3.5 space-y-3 border-t border-slate-200 pt-3.5"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                <Bell size={13} className="text-indigo-600" />
+                Alerts & Field Retention
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_110px]">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-500">
+                    Alert Webhook URL (Slack / Discord)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://hooks.slack.com/services/..."
+                    value={settingsWebhookUrl}
+                    onChange={(e) => setSettingsWebhookUrl(e.target.value)}
+                    className="cg-input py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-500">
+                    Field TTL (days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={settingsTtlDays}
+                    onChange={(e) => setSettingsTtlDays(e.target.value)}
+                    className="cg-input py-1.5 font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="cg-btn-secondary px-3 py-1 text-xs"
+                >
+                  {savingSettings ? "Saving..." : "Save Settings"}
+                </button>
+              </div>
+            </form>
+
             {/* Onboarding Guide Toggle */}
             <div className="mt-3.5 flex items-center justify-between border-t border-slate-200 pt-3.5">
               <div>
@@ -2803,17 +3197,26 @@ export default function App() {
               </div>
             </div>
 
-            <div className="relative">
-              <Search
-                size={14}
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
-              />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  placeholder="Search repositories..."
+                  value={githubRepoSearch}
+                  onChange={(e) => setGithubRepoSearch(e.target.value)}
+                  className="cg-input py-1.5 pl-8 text-xs"
+                />
+              </div>
               <input
                 type="text"
-                placeholder="Search repositories..."
-                value={githubRepoSearch}
-                onChange={(e) => setGithubRepoSearch(e.target.value)}
-                className="cg-input py-1.5 pl-8 text-xs"
+                placeholder="Optional spec path (e.g. docs/openapi.yaml)"
+                value={githubSpecPath}
+                onChange={(e) => setGithubSpecPath(e.target.value)}
+                className="cg-input py-1.5 font-mono text-xs"
               />
             </div>
 

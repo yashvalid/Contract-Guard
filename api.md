@@ -689,3 +689,36 @@ Occurs during unhandled runtime or database exceptions:
   "error": "Database error connection failed"
 }
 ```
+
+
+---
+
+## Workspace Settings, Consumer Management & GitHub OAuth
+
+### `PUT /auth/settings`
+Update per-workspace alert webhook URL (Slack or Discord) and consumer field retention TTL (`1–365` days).
+- **Body**: `{ "alertWebhookUrl": "https://hooks.slack.com/...", "consumerTtlDays": 30 }`
+- **Response**: `{ "user": { ... } }`
+
+### `GET /consumers`
+List active consumer dependencies for the authenticated workspace (stale fields past `consumerTtlDays` are pruned automatically).
+- **Query**: `?producer=<serviceName>` (optional)
+- **Response**: `[{ "id", "consumerService", "producerService", "endpoint", "interactionType", "fieldsUsed", "lastReportedAt" }]`
+
+### `DELETE /consumers/:id`
+Remove a consumer usage dependency record by ID.
+- **Response**: `{ "deleted": true }`
+
+### `GET /auth/github` & `GET /auth/github/callback`
+Public GitHub OAuth 2.0 sign-up / sign-in flow (`scope=repo read:user user:email`). Creates or links a user account, encrypts the GitHub token at rest with AES-256-GCM, sets the session cookie, and redirects to `FRONTEND_URL`.
+
+### `GET /github/status`, `GET /github/connect`, `POST /github/disconnect`
+Check GitHub OAuth configuration/connection status, link GitHub to an existing workspace, or disconnect.
+
+### `GET /github/repos`
+List the connected user's GitHub repositories (`id`, `name`, `fullName`, `owner`, `htmlUrl`, `private`, `defaultBranch`).
+
+### `POST /github/repos/scan`
+Import a GitHub repository as a service and auto-scan `contracts.json` or OpenAPI/Swagger specs (`.yaml`, `.yml`, `.json`, or an explicit `specPath`).
+- **Body**: `{ "owner": "org", "repo": "user-service", "branch": "main", "specPath": "docs/openapi.yaml", "mode": "publish" | "check" }`
+- **Response**: `{ "service", "specFile", "importedCount", "checkedCount", "checks", "message" }`
