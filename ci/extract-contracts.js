@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { extractContractsFromOpenApi } from "../src/extract/openapi.js";
+import { extractContractsFromOpenApi, parseSpecText } from "../src/extract/openapi.js";
 
 function main() {
   const args = process.argv.slice(2);
@@ -18,7 +18,7 @@ function main() {
     process.exit(1);
   }
 
-  const doc = JSON.parse(fs.readFileSync(resolvedIn, "utf-8"));
+  const doc = parseSpecText(fs.readFileSync(resolvedIn, "utf-8"));
   const contracts = extractContractsFromOpenApi(doc, { service, version });
 
   const resolvedOut = path.resolve(outputPath);

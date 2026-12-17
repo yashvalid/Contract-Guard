@@ -1,4 +1,20 @@
+import { load as loadYaml } from "js-yaml";
+
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+
+/**
+ * Parses a JSON or YAML OpenAPI / contracts document safely.
+ */
+export function parseSpecText(text) {
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error("Empty specification content");
+  }
+  const parsed = loadYaml(text);
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Specification did not parse to an object or array");
+  }
+  return parsed;
+}
 
 function resolveRef(doc, ref) {
   if (typeof ref !== "string" || !ref.startsWith("#/")) return null;
