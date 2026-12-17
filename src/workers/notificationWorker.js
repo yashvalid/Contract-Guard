@@ -60,58 +60,69 @@ export async function enqueueNotificationJob(data) {
 
 export async function processNotification(data) {
   const { diffResult, affectedConsumers, triggeredBy } = data;
-  const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+  const webhookUrl = data.webhookUrl || process.env.SLACK_WEBHOOK_URL;
 
   const breakingChanges = (diffResult.changes || []).filter((c) => c.severity === "breaking");
+  const isDiscord = Boolean(webhookUrl && /discord(app)?\.com\/api\/webhooks/i.test(webhookUrl));
 
-  const slackPayload = {
-    text: `CONTRACT BREAKING CHANGE DETECTED in service ${diffResult.service}`,
-    blocks: [
-      {
-        type: "header",
-        text: {
-          type: "plain_text",
-          text: `🚨 Breaking Change Alert: ${diffResult.service}`,
-          emoji: true,
-        },
-      },
-      {
-        type: "section",
-        fields: [
-          { type: "mrkdwn", text: `*Endpoint:* \`${diffResult.endpoint}\`` },
-          { type: "mrkdwn", text: `*Version:* \`${diffResult.fromVersion}\` ➔ \`${diffResult.toVersion}\`` },
-          { type: "mrkdwn", text: `*Triggered By:* ${triggeredBy || "CI/CD Check"}` },
-          { type: "mrkdwn", text: `*Affected Teams:* ${affectedConsumers.join(", ") || "None"}` },
+  const payload = isDiscord
+    ? {
+        content: [
+          `**Breaking Change Alert: \`${diffResult.service}\`**`,
+          `• **Endpoint:** \`${diffResult.endpoint}\` (\`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\`)`,
+          `• **Triggered By:** ${triggeredBy || "CI Check"}`,
+          `• **Affected Consumers:** ${affectedConsumers.join(", ") || "None"}`,
+          ...breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`),
+        ].join("\n"),
+      }
+    : {
+        text: `CONTRACT BREAKING CHANGE DETECTED in service ${diffResult.service}`,
+        blocks: [
+          {
+            type: "header",
+            text: {
+              type: "plain_text",
+              text: `Breaking Change Alert: ${diffResult.service}`,
+              emoji: true,
+            },
+          },
+          {
+            type: "section",
+            fields: [
+              { type: "mrkdwn", text: `*Endpoint:* \`${diffResult.endpoint}\`` },
+              { type: "mrkdwn", text: `*Version:* \`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\`` },
+              { type: "mrkdwn", text: `*Triggered By:* ${triggeredBy || "CI/CD Check"}` },
+              { type: "mrkdwn", text: `*Affected Teams:* ${affectedConsumers.join(", ") || "None"}` },
+            ],
+          },
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `*Breaking Fields:* \n${breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`).join("\n")}`,
+            },
+          },
         ],
-      },
-      {
-        type: "section",
-        text: {
-          type: "mrkdwn",
-          text: `*Breaking Fields:* \n${breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`).join("\n")}`,
-        },
-      },
-    ],
-  };
+      };
 
   if (webhookUrl) {
     try {
       const response = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(slackPayload),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
-        throw new Error(`Slack webhook responded with HTTP ${response.status}`);
+        throw new Error(`Webhook responded with HTTP ${response.status}`);
       }
-      console.log(`Slack notification sent for ${diffResult.service}`);
+      console.log(`Alert notification sent for ${diffResult.service}`);
     } catch (err) {
-      console.error(`Failed to send Slack notification:`, err.message);
+      console.error(`Failed to send alert notification:`, err.message);
       throw err;
     }
   } else {
-    console.log(`[SLACK STUB NOTIFICATION] Affected Teams: [${affectedConsumers.join(", ")}]`);
-    console.log(JSON.stringify(slackPayload, null, 2));
+    console.log(`[WEBHOOK STUB] Affected Teams: [${affectedConsumers.join(", ")}]`);
+    console.log(JSON.stringify(payload, null, 2));
   }
 }
 

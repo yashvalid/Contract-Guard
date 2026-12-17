@@ -6,7 +6,10 @@ import {
   updateChecklistProgress,
   getUserById,
   findOrCreateGitHubUser,
+  encryptSecret,
+  decryptSecret,
 } from "../src/auth/service.js";
+import { pruneStaleFields } from "../src/registry/service.js";
 import { pool } from "../src/db/index.js";
 
 describe("Auth Service Unit Tests", () => {
@@ -126,5 +129,29 @@ describe("Auth Service Unit Tests", () => {
     expect(user.githubConnected).toBe(true);
     expect(user.githubUsername).toBe("octocat");
     expect(verifyToken(token)?.userId).toBe(user.id);
+  });
+
+  it("encrypts and decrypts GitHub OAuth tokens with AES-256-GCM", () => {
+    const token = "gho_super_secret_token_12345";
+    const encrypted = encryptSecret(token);
+    expect(encrypted).toMatch(/^enc:v1:/);
+    expect(encrypted).not.toContain(token);
+    expect(decryptSecret(encrypted)).toBe(token);
+    expect(decryptSecret("legacy_plaintext")).toBe("legacy_plaintext");
+  });
+
+  it("prunes stale consumer fields past TTL while keeping fresh ones", () => {
+    const now = Date.parse("2026-12-17T00:00:00Z");
+    const recent = "2026-12-10T00:00:00Z";
+    const expired = "2026-10-01T00:00:00Z";
+
+    const { activeFields } = pruneStaleFields(
+      ["id", "email", "legacy_code"],
+      { id: recent, email: recent, legacy_code: expired },
+      30,
+      now
+    );
+
+    expect(activeFields).toEqual(["id", "email"]);
   });
 });

@@ -6,6 +6,8 @@ import {
   getLatestContract,
   reportConsumerUsage,
   getConsumerUsageForProducer,
+  listConsumerUsage,
+  deleteConsumerUsage,
   recordCheck,
   listServices,
   getContractHistory,
@@ -126,9 +128,35 @@ contractRouter.post("/consumers", async (req, res) => {
       producerService,
       endpoint,
       interactionType,
-      fieldsUsed
+      fieldsUsed,
+      req.user.consumerTtlDays || 30
     );
     res.status(200).json(usage);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /consumers
+contractRouter.get("/consumers", async (req, res) => {
+  try {
+    const producer = req.query.producer;
+    const rows = await listConsumerUsage(req.user.id, producer, req.user.consumerTtlDays || 30);
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /consumers/:id
+contractRouter.delete("/consumers/:id", async (req, res) => {
+  try {
+    const deleted = await deleteConsumerUsage(req.user.id, req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: "Consumer usage record not found" });
+      return;
+    }
+    res.json({ deleted: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -145,7 +173,11 @@ contractRouter.post("/check", async (req, res) => {
     const { service, endpoint, interactionType, newVersion, fields, triggeredBy } = parse.data;
 
     const oldSchema = await getLatestContract(req.user.id, service, endpoint, interactionType);
-    const consumers = await getConsumerUsageForProducer(req.user.id, service);
+    const consumers = await getConsumerUsageForProducer(
+      req.user.id,
+      service,
+      req.user.consumerTtlDays || 30
+    );
 
     const actualInteractionType =
       interactionType || oldSchema?.interactionType || "http_response";
@@ -179,6 +211,7 @@ contractRouter.post("/check", async (req, res) => {
         diffResult,
         affectedConsumers,
         triggeredBy,
+        webhookUrl: req.user.alertWebhookUrl || undefined,
       });
     }
 

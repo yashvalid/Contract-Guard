@@ -51,19 +51,82 @@ export async function getLatestContract(userId, serviceName, endpoint, interacti
     : res.rows[0].schema;
 }
 
-export async function reportConsumerUsage(userId, consumerService, producerService, endpoint, interactionType, fieldsUsed) {
+export function pruneStaleFields(fieldsUsed = [], fieldTimestamps = {}, ttlDays = 30, nowMs = Date.now()) {
+  const cutoffMs = nowMs - ttlDays * 24 * 60 * 60 * 1000;
+  const timestamps =
+    typeof fieldTimestamps === "string"
+      ? JSON.parse(fieldTimestamps || "{}")
+      : fieldTimestamps || {};
+
+  const activeFields = [];
+  const activeTimestamps = {};
+
+  for (const field of fieldsUsed) {
+    const ts = timestamps[field];
+    if (!ts) {
+      // Legacy rows without per-field timestamps stay active
+      activeFields.push(field);
+      continue;
+    }
+    const parsedMs = Date.parse(ts);
+    if (Number.isNaN(parsedMs) || parsedMs >= cutoffMs) {
+      activeFields.push(field);
+      activeTimestamps[field] = ts;
+    }
+  }
+
+  return { activeFields, activeTimestamps };
+}
+
+export async function reportConsumerUsage(
+  userId,
+  consumerService,
+  producerService,
+  endpoint,
+  interactionType,
+  fieldsUsed,
+  ttlDays = 30
+) {
   const consumer = await registerService(userId, consumerService);
   const producer = await registerService(userId, producerService);
+  const nowIso = new Date().toISOString();
+
+  const existingRes = await pool.query(
+    `SELECT fields_used, field_timestamps FROM consumer_usage
+     WHERE consumer_service_id = $1 AND producer_service_id = $2
+       AND endpoint = $3 AND interaction_type = $4`,
+    [consumer.id, producer.id, endpoint, interactionType]
+  );
+
+  const mergedMap = {};
+  if (existingRes.rows.length > 0) {
+    const row = existingRes.rows[0];
+    const { activeFields, activeTimestamps } = pruneStaleFields(
+      row.fields_used || [],
+      row.field_timestamps || {},
+      ttlDays
+    );
+    for (const f of activeFields) {
+      mergedMap[f] = activeTimestamps[f] || nowIso;
+    }
+  }
+
+  for (const f of fieldsUsed) {
+    mergedMap[f] = nowIso;
+  }
+
+  const mergedFields = Object.keys(mergedMap);
 
   const res = await pool.query(
-    `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, fields_used, last_reported_at)
-     VALUES ($1, $2, $3, $4, $5, now())
+    `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, fields_used, field_timestamps, last_reported_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())
      ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type)
      DO UPDATE SET
-       fields_used = (SELECT ARRAY(SELECT DISTINCT unnest(consumer_usage.fields_used || EXCLUDED.fields_used))),
+       fields_used = EXCLUDED.fields_used,
+       field_timestamps = EXCLUDED.field_timestamps,
        last_reported_at = now()
      RETURNING *`,
-    [consumer.id, producer.id, endpoint, interactionType, fieldsUsed]
+    [consumer.id, producer.id, endpoint, interactionType, mergedFields, JSON.stringify(mergedMap)]
   );
   return {
     ...res.rows[0],
@@ -72,22 +135,69 @@ export async function reportConsumerUsage(userId, consumerService, producerServi
   };
 }
 
-export async function getConsumerUsageForProducer(userId, producerService) {
+export async function getConsumerUsageForProducer(userId, producerService, ttlDays = 30) {
   const res = await pool.query(
-    `SELECT c.name as consumer_service, p.name as producer_service, u.endpoint, u.interaction_type, u.fields_used
+    `SELECT u.id, c.name as consumer_service, p.name as producer_service,
+            u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
      JOIN services p ON u.producer_service_id = p.id
-     WHERE p.user_id = $1 AND p.name = $2`,
+     WHERE p.user_id = $1 AND p.name = $2
+     ORDER BY u.last_reported_at DESC`,
     [userId, producerService]
   );
-  return res.rows.map((row) => ({
-    consumerService: row.consumer_service,
-    producerService: row.producer_service,
-    endpoint: row.endpoint,
-    interactionType: row.interaction_type,
-    fieldsUsed: row.fields_used,
-  }));
+  return res.rows.map((row) => {
+    const { activeFields } = pruneStaleFields(row.fields_used || [], row.field_timestamps || {}, ttlDays);
+    return {
+      id: row.id,
+      consumerService: row.consumer_service,
+      producerService: row.producer_service,
+      endpoint: row.endpoint,
+      interactionType: row.interaction_type,
+      fieldsUsed: activeFields,
+      lastReportedAt: row.last_reported_at,
+    };
+  });
+}
+
+export async function listConsumerUsage(userId, producerService, ttlDays = 30) {
+  const params = [userId];
+  let query = `SELECT u.id, c.name as consumer_service, p.name as producer_service,
+                      u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
+               FROM consumer_usage u
+               JOIN services c ON u.consumer_service_id = c.id
+               JOIN services p ON u.producer_service_id = p.id
+               WHERE p.user_id = $1`;
+  if (producerService) {
+    params.push(producerService);
+    query += ` AND p.name = $${params.length}`;
+  }
+  query += ` ORDER BY u.last_reported_at DESC`;
+
+  const res = await pool.query(query, params);
+  return res.rows.map((row) => {
+    const { activeFields } = pruneStaleFields(row.fields_used || [], row.field_timestamps || {}, ttlDays);
+    return {
+      id: row.id,
+      consumerService: row.consumer_service,
+      producerService: row.producer_service,
+      endpoint: row.endpoint,
+      interactionType: row.interaction_type,
+      fieldsUsed: activeFields,
+      lastReportedAt: row.last_reported_at,
+    };
+  });
+}
+
+export async function deleteConsumerUsage(userId, usageId) {
+  const res = await pool.query(
+    `DELETE FROM consumer_usage u
+     USING services p
+     WHERE u.id = $1 AND u.producer_service_id = p.id AND p.user_id = $2
+     RETURNING u.id`,
+    [usageId, userId]
+  );
+  return res.rows.length > 0;
 }
 
 export async function recordCheck(userId, serviceName, endpoint, fromVersion, toVersion, verdict, diffResult, triggeredBy) {

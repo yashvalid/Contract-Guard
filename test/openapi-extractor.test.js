@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractContractsFromOpenApi } from "../src/extract/openapi.js";
+import { extractContractsFromOpenApi, parseSpecText } from "../src/extract/openapi.js";
 import { diffContracts } from "../src/diff/engine.js";
 
 describe("OpenAPI Contract Extractor", () => {
@@ -118,5 +118,44 @@ describe("OpenAPI Contract Extractor", () => {
     expect(diff.verdict).toBe("fail");
     expect(diff.changes[0].path).toBe("address.zip");
     expect(diff.changes[0].affectedConsumers).toContain("shipping-service");
+  });
+
+  it("parses YAML OpenAPI 3.x specs cleanly", () => {
+    const yamlSpec = `
+openapi: 3.0.3
+info:
+  title: Billing API
+  version: 1.2.0
+paths:
+  /invoices/{id}:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - amount
+                properties:
+                  id:
+                    type: string
+                  amount:
+                    type: integer
+                  paid:
+                    type: boolean
+`;
+    const doc = parseSpecText(yamlSpec);
+    const contracts = extractContractsFromOpenApi(doc);
+    expect(contracts).toHaveLength(1);
+    expect(contracts[0].service).toBe("billing-api");
+    expect(contracts[0].endpoint).toBe("GET /invoices/{id}");
+    expect(contracts[0].fields.find((f) => f.name === "amount")).toEqual({
+      name: "amount",
+      type: "number",
+      required: true,
+    });
   });
 });

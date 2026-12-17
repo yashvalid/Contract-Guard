@@ -16,14 +16,22 @@ import {
   recordCheck,
 } from "../registry/service.js";
 import { diffContracts } from "../diff/engine.js";
-import { extractContractsFromOpenApi } from "../extract/openapi.js";
+import { extractContractsFromOpenApi, parseSpecText } from "../extract/openapi.js";
 
 const SPEC_CANDIDATE_PATHS = [
   "contracts.json",
+  "openapi.yaml",
+  "openapi.yml",
   "openapi.json",
+  "swagger.yaml",
+  "swagger.yml",
   "swagger.json",
+  "docs/openapi.yaml",
+  "docs/openapi.yml",
   "docs/openapi.json",
+  "api/openapi.yaml",
   "api/openapi.json",
+  "spec/openapi.yaml",
   "spec/openapi.json",
 ];
 
@@ -278,7 +286,7 @@ githubRouter.get("/repos", async (req, res) => {
 // Import a GitHub repo as a service and auto-scan for contracts.json / OpenAPI specs
 githubRouter.post("/repos/scan", async (req, res) => {
   try {
-    const { owner, repo, serviceName, branch, mode = "publish" } = req.body || {};
+    const { owner, repo, serviceName, branch, specPath, mode = "publish" } = req.body || {};
     if (!owner || !repo) {
       res.status(400).json({ error: "owner and repo are required" });
       return;
@@ -296,15 +304,18 @@ githubRouter.post("/repos/scan", async (req, res) => {
 
     let specFile = null;
     let parsedDoc = null;
+    const candidates = specPath && specPath.trim()
+      ? [specPath.trim().replace(/^\/+/, "")]
+      : SPEC_CANDIDATE_PATHS;
 
-    for (const candidate of SPEC_CANDIDATE_PATHS) {
+    for (const candidate of candidates) {
       const refQuery = branch ? `?ref=${encodeURIComponent(branch)}` : "";
       const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${candidate}${refQuery}`;
       try {
         const fileMeta = await fetchGitHubJson(url, gh.accessToken);
         if (fileMeta?.content) {
           const decoded = Buffer.from(fileMeta.content, "base64").toString("utf-8");
-          parsedDoc = JSON.parse(decoded);
+          parsedDoc = parseSpecText(decoded);
           specFile = candidate;
           break;
         }
@@ -321,7 +332,7 @@ githubRouter.post("/repos/scan", async (req, res) => {
         specFile: null,
         importedCount: 0,
         checks: [],
-        message: `Service "${targetService}" imported. No contracts.json or OpenAPI JSON file found in repo root.`,
+        message: `Service "${targetService}" imported. No contracts.json or OpenAPI (JSON/YAML) spec found.`,
       });
       return;
     }
