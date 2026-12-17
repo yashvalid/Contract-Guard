@@ -59,24 +59,32 @@ jobs:
         if: ${{ vars.CONTRACTGUARD_REGISTRY_URL == '' }}
         env:
           PORT: 4000
-          API_KEY: cg_secret_key_123
           DATABASE_URL: postgres://contractguard:password@localhost:5432/contractguard
           REDIS_URL: redis://localhost:6379
         run: |
           node src/server.js &
+          READY=0
           for i in $(seq 1 15); do
             if curl -sf http://localhost:4000/health > /dev/null; then
-              exit 0
+              READY=1
+              break
             fi
             sleep 1
           done
-          echo "Registry server failed to start"
-          exit 1
+          if [ "$READY" -ne 1 ]; then
+            echo "Registry server failed to start"
+            exit 1
+          fi
+          API_KEY=$(curl -sf -X POST http://localhost:4000/auth/register \
+            -H "Content-Type: application/json" \
+            -d '{"name":"CI Runner","email":"ci@contractguard.local","password":"ci_runner_password"}' \
+            | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.user.apiKey);")
+          echo "CI_LOCAL_API_KEY=$API_KEY" >> "$GITHUB_ENV"
 
       - name: Execute Contract Check
         env:
           REGISTRY_URL: ${{ vars.CONTRACTGUARD_REGISTRY_URL || 'http://localhost:4000' }}
-          API_KEY: ${{ secrets.CONTRACTGUARD_API_KEY || 'cg_secret_key_123' }}
+          API_KEY: ${{ secrets.CONTRACTGUARD_API_KEY || env.CI_LOCAL_API_KEY }}
           CONTRACTS_FILE: ./contracts.json
           PUBLISH_ON_PASS: ${{ github.event_name == 'push' && 'true' || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
