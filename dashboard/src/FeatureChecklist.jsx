@@ -664,11 +664,11 @@ export default function FeatureChecklist({
                       <span>
                         {currentUser
                           ? activeTourStep.prompt
-                          : "Click Demo User to explore this step live."}
+                          : "Sign in or create an account to try this step live."}
                       </span>
                     </div>
 
-                    {currentUser ? (
+                    {currentUser && (
                       <button
                         type="button"
                         onClick={() => {
@@ -681,17 +681,6 @@ export default function FeatureChecklist({
                         <Play size={12} />
                         {activeTourStep.actionLabel}
                       </button>
-                    ) : (
-                      onDemoLogin && (
-                        <button
-                          type="button"
-                          onClick={() => onDemoLogin()}
-                          className="cg-btn-primary w-full py-1.5 text-xs"
-                        >
-                          <Play size={12} />
-                          Sign In Demo & Continue
-                        </button>
-                      )
                     )}
                   </div>
                 </div>

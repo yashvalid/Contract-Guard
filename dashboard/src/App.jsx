@@ -1344,41 +1344,12 @@ export default function App() {
                 {/* Continue with GitHub */}
                 <a
                   href="/api/auth/github"
-                  className="cg-btn-primary mb-4 w-full py-2.5 text-sm"
+                  data-tour="landing-demo-login"
+                  className="cg-btn-primary mb-5 w-full py-2.5 text-sm"
                 >
                   <GitBranch size={15} />
                   {authMode === "login" ? "Continue with GitHub" : "Sign up with GitHub"}
                 </a>
-
-                {/* 1-Click Demo Login */}
-                <div
-                  data-tour="landing-demo-login"
-                  className="mb-5 rounded-lg border border-slate-200 bg-slate-50 p-3"
-                >
-                  <div className="mb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                    Try a Demo Account
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={() => handleLogin("demo@contractguard.io", "password123")}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
-                    >
-                      <div className="text-xs font-semibold text-slate-900">Demo User</div>
-                      <div className="text-[11px] text-slate-500">Sample services</div>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={() => handleLogin("bob@contractguard.io", "password123")}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
-                    >
-                      <div className="text-xs font-semibold text-slate-900">Bob Developer</div>
-                      <div className="text-[11px] text-slate-500">Empty workspace</div>
-                    </button>
-                  </div>
-                </div>
 
                 <div className="relative mb-5 flex items-center">
                   <div className="flex-1 border-t border-slate-200" />
@@ -1495,7 +1466,6 @@ export default function App() {
           tourStepIndex={tourStepIndex}
           setTourStepIndex={setTourStepIndex}
           currentUser={null}
-          onDemoLogin={() => handleLogin("demo@contractguard.io", "password123")}
           showToast={showToast}
         />
       </div>
@@ -1812,14 +1782,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setRegName("checkout-service");
-                      setRegRepoUrl("https://github.com/myorg/checkout-service");
-                      setShowRegisterModal(true);
+                      setShowGitHubModal(true);
+                      if (githubStatus.connected) fetchGitHubRepos();
                     }}
                     className="cg-btn-secondary"
                   >
-                    <Sparkles size={14} />
-                    Prefill Sample Service
+                    <GitBranch size={14} />
+                    Import from GitHub
                   </button>
                 </div>
               </div>
@@ -2838,7 +2807,7 @@ export default function App() {
         open={showAccountModal}
         onClose={() => setShowAccountModal(false)}
         title="Workspace & API Key"
-        subtitle="Manage your account, API key, and demo workspaces."
+        subtitle="Manage your account, API key, alerts, and retention settings."
         icon={SlidersHorizontal}
       >
         <div className="space-y-5">
@@ -2974,40 +2943,6 @@ export default function App() {
                   Open Guide
                 </button>
               )}
-            </div>
-          </div>
-
-          {/* Quick Demo Switcher */}
-          <div>
-            <div className="mb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-              Switch Demo Workspace
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleLogin("demo@contractguard.io", "password123")}
-                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                  currentUser.email === "demo@contractguard.io"
-                    ? "border-indigo-300 bg-indigo-50/70"
-                    : "border-slate-200 bg-white hover:border-slate-300"
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-900">Demo User</div>
-                <div className="text-[11px] text-slate-500">Preloaded services</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleLogin("bob@contractguard.io", "password123")}
-                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                  currentUser.email === "bob@contractguard.io"
-                    ? "border-indigo-300 bg-indigo-50/70"
-                    : "border-slate-200 bg-white hover:border-slate-300"
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-900">Bob Developer</div>
-                <div className="text-[11px] text-slate-500">Isolated workspace</div>
-              </button>
             </div>
           </div>
 

@@ -209,15 +209,7 @@ export async function authenticateUser(req, res, next) {
     // 3. Check x-api-key header (for CI/CD pipelines and SDK)
     const apiKey = req.headers["x-api-key"];
     if (apiKey) {
-      let user = await getUserByApiKey(apiKey);
-      if (!user && process.env.NODE_ENV !== "production") {
-        // Fallback for default env API_KEY in local/dev environments only
-        const expectedLegacyKey = process.env.API_KEY || "cg_secret_key_123";
-        if (apiKey === expectedLegacyKey) {
-          user = await getUserByApiKey("cg_secret_key_123");
-        }
-      }
-
+      const user = await getUserByApiKey(apiKey);
       if (user) {
         req.user = user;
         return next();
