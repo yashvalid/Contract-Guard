@@ -482,8 +482,8 @@ export default function FeatureChecklist({
 
   return (
     <>
-      {/* 1. Floating Launcher Pill */}
-      {!checklistCompleted && !tourActive && !isOpen && (
+      {/* 1. Floating Launcher Pill (authenticated workspace only) */}
+      {currentUser && !checklistCompleted && !tourActive && !isOpen && (
         <div className="fixed right-5 bottom-5 z-200">
           <button
             type="button"
