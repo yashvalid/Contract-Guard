@@ -15,6 +15,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS checklist_completed BOOLEAN DEFAULT f
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_access_token TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_avatar_url TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_webhook_url TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS consumer_ttl_days INTEGER DEFAULT 30;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);
@@ -119,9 +121,12 @@ CREATE TABLE IF NOT EXISTS consumer_usage (
   endpoint TEXT NOT NULL,
   interaction_type TEXT NOT NULL,
   fields_used TEXT[] NOT NULL,
+  field_timestamps JSONB DEFAULT '{}',
   last_reported_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE (consumer_service_id, producer_service_id, endpoint, interaction_type)
 );
+
+ALTER TABLE consumer_usage ADD COLUMN IF NOT EXISTS field_timestamps JSONB DEFAULT '{}';
 
 -- Migrate legacy consumer_usage unique constraint to include interaction_type
 DO $$

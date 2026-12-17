@@ -12,6 +12,39 @@ const JWT_SECRET =
     : "contractguard_dev_jwt_secret");
 const JWT_EXPIRES_IN = "7d";
 
+function getEncryptionKey() {
+  const secret = process.env.ENCRYPTION_KEY || JWT_SECRET;
+  return crypto.createHash("sha256").update(secret).digest();
+}
+
+export function encryptSecret(plaintext) {
+  if (!plaintext) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+export function decryptSecret(value) {
+  if (!value) return null;
+  if (!value.startsWith("enc:v1:")) return value; // backwards-compatible plaintext fallback
+  const parts = value.split(":");
+  if (parts.length !== 5) return null;
+  const [, , ivHex, tagHex, dataHex] = parts;
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    getEncryptionKey(),
+    Buffer.from(ivHex, "hex")
+  );
+  decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataHex, "hex")),
+    decipher.final(),
+  ]);
+  return decrypted.toString("utf8");
+}
+
 /**
  * Generate a cryptographically secure API key
  */
@@ -164,20 +197,20 @@ function formatUserRow(u) {
     githubConnected: Boolean(u.github_access_token),
     githubUsername: u.github_username || null,
     githubAvatarUrl: u.github_avatar_url || null,
+    alertWebhookUrl: u.alert_webhook_url || "",
+    consumerTtlDays: Number(u.consumer_ttl_days) || 30,
     createdAt: u.created_at,
   };
 }
+
+const USER_SELECT_COLS = `id, name, email, api_key, checklist_progress, checklist_completed,
+  github_access_token, github_username, github_avatar_url, alert_webhook_url, consumer_ttl_days, created_at`;
 
 /**
  * Fetch user by ID
  */
 export async function getUserById(id) {
-  const result = await pool.query(
-    `SELECT id, name, email, api_key, checklist_progress, checklist_completed,
-            github_access_token, github_username, github_avatar_url, created_at
-     FROM users WHERE id = $1`,
-    [id]
-  );
+  const result = await pool.query(`SELECT ${USER_SELECT_COLS} FROM users WHERE id = $1`, [id]);
   if (result.rows.length === 0) return null;
   return formatUserRow(result.rows[0]);
 }
@@ -186,17 +219,32 @@ export async function getUserById(id) {
  * Fetch user by API Key
  */
 export async function getUserByApiKey(apiKey) {
-  const result = await pool.query(
-    `SELECT id, name, email, api_key, checklist_progress, checklist_completed,
-            github_access_token, github_username, github_avatar_url, created_at
-     FROM users WHERE api_key = $1`,
-    [apiKey]
-  );
+  const result = await pool.query(`SELECT ${USER_SELECT_COLS} FROM users WHERE api_key = $1`, [
+    apiKey,
+  ]);
   if (result.rows.length === 0) return null;
   return formatUserRow(result.rows[0]);
 }
 
+export async function updateWorkspaceSettings(userId, { alertWebhookUrl, consumerTtlDays }) {
+  const cleanUrl =
+    typeof alertWebhookUrl === "string" ? alertWebhookUrl.trim() || null : null;
+  const ttl = Math.max(1, Math.min(365, Number(consumerTtlDays) || 30));
+
+  const result = await pool.query(
+    `UPDATE users
+     SET alert_webhook_url = $1,
+         consumer_ttl_days = $2
+     WHERE id = $3
+     RETURNING ${USER_SELECT_COLS}`,
+    [cleanUrl, ttl, userId]
+  );
+  if (result.rows.length === 0) throw new Error("User not found");
+  return formatUserRow(result.rows[0]);
+}
+
 export async function saveGitHubConnection(userId, { accessToken, username, avatarUrl }) {
+  const encryptedToken = encryptSecret(accessToken);
   const result = await pool.query(
     `UPDATE users
      SET github_access_token = $1,
@@ -205,7 +253,7 @@ export async function saveGitHubConnection(userId, { accessToken, username, avat
      WHERE id = $4
      RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
                github_access_token, github_username, github_avatar_url, created_at`,
-    [accessToken, username || null, avatarUrl || null, userId]
+    [encryptedToken, username || null, avatarUrl || null, userId]
   );
   if (result.rows.length === 0) throw new Error("User not found");
   return formatUserRow(result.rows[0]);
@@ -218,7 +266,7 @@ export async function getGitHubToken(userId) {
   );
   if (result.rows.length === 0) return null;
   return {
-    accessToken: result.rows[0].github_access_token || null,
+    accessToken: decryptSecret(result.rows[0].github_access_token),
     username: result.rows[0].github_username || null,
   };
 }
@@ -259,6 +307,7 @@ export async function findOrCreateGitHubUser({
   );
 
   let userRow;
+  const encryptedToken = encryptSecret(accessToken);
   if (existing.rows.length > 0) {
     const updated = await pool.query(
       `UPDATE users
@@ -268,7 +317,7 @@ export async function findOrCreateGitHubUser({
        WHERE id = $4
        RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
                  github_access_token, github_username, github_avatar_url, created_at`,
-      [accessToken, username, avatarUrl || null, existing.rows[0].id]
+      [encryptedToken, username, avatarUrl || null, existing.rows[0].id]
     );
     userRow = updated.rows[0];
   } else {
@@ -279,7 +328,7 @@ export async function findOrCreateGitHubUser({
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
                  github_access_token, github_username, github_avatar_url, created_at`,
-      [displayName, cleanEmail, randomPasswordHash, apiKey, accessToken, username, avatarUrl || null]
+      [displayName, cleanEmail, randomPasswordHash, apiKey, encryptedToken, username, avatarUrl || null]
     );
     userRow = created.rows[0];
   }

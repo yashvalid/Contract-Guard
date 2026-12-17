@@ -8,6 +8,7 @@ import {
   regenerateApiKey,
   verifyToken,
   updateChecklistProgress,
+  updateWorkspaceSettings,
 } from "../auth/service.js";
 
 export const authRouter = Router();
@@ -85,6 +86,32 @@ authRouter.post("/regenerate-api-key", authenticateUser, async (req, res) => {
   try {
     const newApiKey = await regenerateApiKey(req.user.id);
     res.json({ apiKey: newApiKey });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /auth/settings
+authRouter.put("/settings", authenticateUser, async (req, res) => {
+  try {
+    const { alertWebhookUrl, consumerTtlDays } = req.body || {};
+    if (alertWebhookUrl && typeof alertWebhookUrl === "string" && alertWebhookUrl.trim()) {
+      try {
+        const parsed = new URL(alertWebhookUrl.trim());
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          res.status(400).json({ error: "Webhook URL must use http or https" });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: "Invalid webhook URL" });
+        return;
+      }
+    }
+    const updatedUser = await updateWorkspaceSettings(req.user.id, {
+      alertWebhookUrl: alertWebhookUrl ?? req.user.alertWebhookUrl,
+      consumerTtlDays: consumerTtlDays ?? req.user.consumerTtlDays,
+    });
+    res.json({ user: updatedUser });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
