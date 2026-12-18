@@ -1,4 +1,5 @@
 import { pool } from "../db/index.js";
+import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
 import type {
   ConsumerUsage,
   ContractSchema,
@@ -398,18 +399,42 @@ export async function getRecentChecks(
 }
 
 export async function getServiceGraph(userId: string): Promise<{
-  nodes: { id: string; repoUrl: string | null }[];
-  edges: { source: string; target: string; endpoint: string }[];
+  nodes: { id: string; repoUrl: string | null; contractCount: number }[];
+  edges: {
+    source: string;
+    target: string;
+    endpoint: string;
+    interactionType: InteractionType;
+    fieldsUsed: string[];
+    lastReportedAt: Date | string;
+  }[];
 }> {
   const services = await listServices(userId);
-  const nodes = services.map((s) => ({ id: s.name, repoUrl: s.repo_url }));
+  const countRes = await pool.query<{ name: string; contract_count: number }>(
+    `SELECT s.name, COUNT(DISTINCT c.endpoint)::int AS contract_count
+     FROM services s
+     LEFT JOIN contracts c ON c.service_id = s.id
+     WHERE s.user_id = $1
+     GROUP BY s.name`,
+    [userId]
+  );
+  const countMap = new Map(countRes.rows.map((r) => [r.name, r.contract_count]));
+
+  const nodes = services.map((s) => ({
+    id: s.name,
+    repoUrl: s.repo_url,
+    contractCount: countMap.get(s.name) || 0,
+  }));
 
   const edgesRes = await pool.query<{
     source: string;
     target: string;
     endpoint: string;
+    interaction_type: InteractionType;
+    fields_used: string[] | null;
+    last_reported_at: Date | string;
   }>(
-    `SELECT c.name as source, p.name as target, u.endpoint
+    `SELECT c.name as source, p.name as target, u.endpoint, u.interaction_type, u.fields_used, u.last_reported_at
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
      JOIN services p ON u.producer_service_id = p.id
@@ -420,8 +445,77 @@ export async function getServiceGraph(userId: string): Promise<{
     source: r.source,
     target: r.target,
     endpoint: r.endpoint,
+    interactionType: r.interaction_type,
+    fieldsUsed: r.fields_used || [],
+    lastReportedAt: r.last_reported_at,
   }));
   return { nodes, edges };
+}
+
+export async function getUnusedFieldsReport(
+  userId: string,
+  serviceName?: string
+): Promise<UnusedFieldsReport> {
+  const params: unknown[] = [userId];
+  let whereClause = "WHERE s.user_id = $1";
+  if (serviceName) {
+    params.push(serviceName);
+    whereClause += ` AND s.name = $${params.length}`;
+  }
+
+  const latestRes = await pool.query<
+    Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }
+  >(
+    `SELECT DISTINCT ON (c.service_id, c.endpoint)
+       c.*, s.name as service_name
+     FROM contracts c
+     JOIN services s ON c.service_id = s.id
+     ${whereClause}
+     ORDER BY c.service_id, c.endpoint, c.created_at DESC`,
+    params
+  );
+
+  const latestContracts = latestRes.rows.map((row) => ({
+    ...row,
+    schema:
+      typeof row.schema === "string"
+        ? (JSON.parse(row.schema) as ContractSchema)
+        : row.schema,
+  }));
+
+  const usageParams: unknown[] = [userId];
+  let usageWhere = "WHERE p.user_id = $1";
+  if (serviceName) {
+    usageParams.push(serviceName);
+    usageWhere += ` AND p.name = $${usageParams.length}`;
+  }
+
+  const usageRes = await pool.query<{
+    consumer_service: string;
+    producer_service: string;
+    endpoint: string;
+    interaction_type: InteractionType;
+    fields_used: string[] | null;
+    last_reported_at: Date | string;
+  }>(
+    `SELECT c.name as consumer_service, p.name as producer_service, u.endpoint, u.interaction_type, u.fields_used, u.last_reported_at
+     FROM consumer_usage u
+     JOIN services c ON u.consumer_service_id = c.id
+     JOIN services p ON u.producer_service_id = p.id
+     ${usageWhere}`,
+    usageParams
+  );
+
+  const consumers: ConsumerUsage[] = usageRes.rows.map((row) => ({
+    consumerService: row.consumer_service,
+    producerService: row.producer_service,
+    endpoint: row.endpoint,
+    interactionType: row.interaction_type,
+    fieldsUsed: row.fields_used || [],
+    lastReportedAt: row.last_reported_at,
+  }));
+
+  return analyzeUnusedFields(latestContracts, consumers);
 }
 
 export async function getConsumersMatrix(

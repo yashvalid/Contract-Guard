@@ -14,8 +14,10 @@ import {
   getRecentChecks,
   getServiceGraph,
   getConsumersMatrix,
+  getUnusedFieldsReport,
 } from "../registry/service.js";
 import { diffContracts } from "../diff/engine.js";
+import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { enqueueNotificationJob } from "../workers/notificationWorker.js";
 import type { ContractSchema, SchemaField } from "../types.js";
 
@@ -286,6 +288,177 @@ contractRouter.get("/consumers/matrix", async (req, res) => {
   try {
     const matrix = await getConsumersMatrix(req.user!.id);
     res.status(200).json(matrix);
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// GET /insights/unused-fields
+contractRouter.get("/insights/unused-fields", async (req, res) => {
+  try {
+    const service = req.query.service ? String(req.query.service) : undefined;
+    const report = await getUnusedFieldsReport(req.user!.id, service);
+    res.status(200).json(report);
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const importSchema = z.object({
+  format: z.enum(["openapi", "json_schema"]),
+  spec: z.record(z.any()),
+  service: z.string().min(1).optional(),
+  endpoint: z.string().min(1).optional(),
+  interactionType: z.enum(["http_response", "http_request", "event"]).optional(),
+  version: z.string().min(1).optional(),
+  publish: z.boolean().optional(),
+});
+
+// POST /contracts/import
+contractRouter.post("/contracts/import", async (req, res) => {
+  try {
+    const parse = importSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid import payload", details: parse.error.format() });
+      return;
+    }
+
+    const { format, spec, service, endpoint, interactionType, version, publish } = parse.data;
+    let extracted: ContractSchema[] = [];
+
+    if (format === "openapi") {
+      extracted = fromOpenApi(spec, { service, version });
+    } else {
+      if (!service || !endpoint) {
+        res.status(400).json({
+          error: "JSON Schema import requires both 'service' and 'endpoint'.",
+        });
+        return;
+      }
+      const fields = fromJsonSchema(spec);
+      extracted = [
+        {
+          service,
+          endpoint,
+          interactionType: interactionType || "http_response",
+          version: version || "1.0.0",
+          fields,
+        },
+      ];
+    }
+
+    if (extracted.length === 0) {
+      res
+        .status(400)
+        .json({ error: "No contract fields could be extracted from the provided specification." });
+      return;
+    }
+
+    const published = [];
+    if (publish) {
+      for (const c of extracted) {
+        const saved = await publishContract(
+          req.user!.id,
+          c.service,
+          c.endpoint,
+          c.interactionType || "http_response",
+          c.version,
+          c.fields
+        );
+        published.push(saved);
+      }
+    }
+
+    res.status(publish ? 201 : 200).json({
+      count: extracted.length,
+      published: Boolean(publish),
+      contracts: extracted,
+      savedCount: published.length,
+    });
+  } catch (err) {
+    res.status(400).json({ error: errorMessage(err) });
+  }
+});
+
+// GET /services/:name/contracts/export
+contractRouter.get("/services/:name/contracts/export", async (req, res) => {
+  try {
+    const serviceName = req.params.name;
+    const endpoint = req.query.endpoint ? String(req.query.endpoint) : "";
+    const format = String(req.query.format || "typescript").toLowerCase();
+
+    if (!endpoint) {
+      res.status(400).json({ error: "Query parameter 'endpoint' is required." });
+      return;
+    }
+
+    const latest = await getLatestContract(req.user!.id, serviceName, endpoint);
+    if (!latest) {
+      res.status(404).json({ error: `No contract found for ${serviceName} (${endpoint}).` });
+      return;
+    }
+
+    if (format !== "typescript" && format !== "zod") {
+      res.status(400).json({ error: "Supported formats are 'typescript' and 'zod'." });
+      return;
+    }
+
+    const code = format === "zod" ? toZod(latest) : toTypeScript(latest);
+    res.status(200).json({
+      service: serviceName,
+      endpoint,
+      version: latest.version,
+      format,
+      code,
+    });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// POST /simulate (dry-run what-if blast-radius check; does not persist or send alerts)
+contractRouter.post("/simulate", async (req, res) => {
+  try {
+    const parse = checkSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid simulation payload", details: parse.error.format() });
+      return;
+    }
+    const { service, endpoint, interactionType, newVersion, fields } = parse.data;
+
+    const oldSchema = await getLatestContract(req.user!.id, service, endpoint);
+    const consumers = await getConsumerUsageForProducer(req.user!.id, service);
+    const services = await listServices(req.user!.id);
+    const repoMap = new Map(services.map((s) => [s.name, s.repo_url || null]));
+
+    const actualInteractionType =
+      interactionType || oldSchema?.interactionType || "http_response";
+
+    const newSchema: ContractSchema = {
+      service,
+      endpoint,
+      interactionType: actualInteractionType,
+      version: newVersion,
+      fields,
+    };
+
+    const diffResult = diffContracts(oldSchema, newSchema, consumers);
+    const impactedNames = Array.from(
+      new Set(
+        diffResult.changes
+          .filter((c) => c.severity === "breaking")
+          .flatMap((c) => c.affectedConsumers)
+      )
+    );
+
+    res.status(200).json({
+      ...diffResult,
+      dryRun: true,
+      impactedServices: impactedNames.map((name) => ({
+        name,
+        repoUrl: repoMap.get(name) || null,
+      })),
+    });
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }

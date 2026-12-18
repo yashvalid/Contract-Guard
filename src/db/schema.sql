@@ -21,27 +21,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS consumer_ttl_days INTEGER DEFAULT 30;
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);
 
--- Seed default demo user if not present (password: password123, api_key: cg_secret_key_123)
-INSERT INTO users (id, name, email, password_hash, api_key)
-VALUES (
-  '00000000-0000-0000-0000-000000000001',
-  'Demo User',
-  'demo@contractguard.io',
-  '$2b$10$y04pXHbrsHLzjCPRqJ56ped6xyS7xgqT0y.qDdpPSfztk1LXnTjay',
-  'cg_secret_key_123'
-)
-ON CONFLICT (email) DO NOTHING;
-
-INSERT INTO users (id, name, email, password_hash, api_key)
-VALUES (
-  '00000000-0000-0000-0000-000000000002',
-  'Bob Developer',
-  'bob@contractguard.io',
-  '$2b$10$y04pXHbrsHLzjCPRqJ56ped6xyS7xgqT0y.qDdpPSfztk1LXnTjay',
-  'cg_live_bob_developer_key_456'
-)
-ON CONFLICT (email) DO NOTHING;
-
 CREATE TABLE IF NOT EXISTS services (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES users(id) ON DELETE CASCADE,
@@ -52,11 +31,6 @@ CREATE TABLE IF NOT EXISTS services (
 
 -- Migration for existing services table: add user_id column if missing
 ALTER TABLE services ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
-
--- Backfill user_id for existing services
-UPDATE services
-SET user_id = '00000000-0000-0000-0000-000000000001'
-WHERE user_id IS NULL;
 
 -- Drop old global unique constraint on name if present
 DO $$

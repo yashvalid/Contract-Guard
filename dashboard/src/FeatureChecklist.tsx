@@ -133,13 +133,13 @@ export default function FeatureChecklist({
     () => [
       {
         id: "register_service",
-        title: "1. Add a Service",
+        title: "Add a service",
         icon: Server,
         tourSelector: '[data-tour="register-service-btn"]',
         requiredTab: "services",
-        summary: "Add a service to your workspace.",
-        prompt: "Click the highlighted '+ Service' button.",
-        actionLabel: "Open Service Form",
+        summary: "Add an app manually or import one from GitHub.",
+        prompt: "Click '+ Service' to add your first service.",
+        actionLabel: "Add Service",
         runAction: () => {
           setActiveTab("services");
           onOpenRegisterService();
@@ -148,13 +148,13 @@ export default function FeatureChecklist({
       },
       {
         id: "publish_contract",
-        title: "2. Publish a Contract",
+        title: "Save a contract",
         icon: FileCode,
         tourSelector: '[data-tour="publish-contract-btn"]',
         requiredTab: "contracts",
-        summary: "Save a versioned schema for an endpoint.",
-        prompt: "Click the highlighted 'Publish' button.",
-        actionLabel: "Open Publish Form",
+        summary: "List the fields your API returns or paste a sample response.",
+        prompt: "Click 'Publish' to save your first contract.",
+        actionLabel: "Publish Contract",
         runAction: () => {
           setActiveTab("contracts");
           onOpenPublishContract();
@@ -164,12 +164,12 @@ export default function FeatureChecklist({
       },
       {
         id: "map_consumer_usage",
-        title: "3. Track Consumer Fields",
+        title: "Track who uses what",
         icon: Users,
         tourSelector: '[data-tour="consumer-usage-btn"]',
         requiredTab: "services",
-        summary: "Record which fields another service reads.",
-        prompt: "Click 'Add Consumer' to map field dependencies.",
+        summary: "Record which fields other services actually read.",
+        prompt: "Click 'Add Consumer' to record field usage.",
         actionLabel: "Add Consumer",
         runAction: () => {
           setActiveTab("services");
@@ -178,27 +178,13 @@ export default function FeatureChecklist({
         isAutoDone: () => services.some((s) => (s.consumer_count || s.consumerCount || 0) > 0),
       },
       {
-        id: "inspect_diff",
-        title: "4. Browse Contracts",
-        icon: Layers,
-        tourSelector: '[data-tour="tab-contracts"]',
-        requiredTab: "contracts",
-        summary: "View version history and schema fields.",
-        prompt: "Click the highlighted 'Contracts' tab.",
-        actionLabel: "View Contracts",
-        runAction: () => {
-          setActiveTab("contracts");
-        },
-        isAutoDone: () => activeTab === "contracts" || contracts.length > 0,
-      },
-      {
         id: "run_ci_check",
-        title: "5. Run a Schema Check",
+        title: "Check an update",
         icon: Zap,
         tourSelector: '[data-tour="ci-check-btn"]',
         requiredTab: "checks",
-        summary: "Test a proposed change against active consumers.",
-        prompt: "Click the highlighted 'Run Check' button.",
+        summary: "Test a change before shipping to see if anything breaks.",
+        prompt: "Click 'Run Check' to test an update.",
         actionLabel: "Run Check",
         runAction: () => {
           setActiveTab("checks");
@@ -207,55 +193,24 @@ export default function FeatureChecklist({
         isAutoDone: () => checks.length > 0,
       },
       {
-        id: "analyze_diagnostics",
-        title: "6. Review Check Results",
-        icon: Activity,
-        tourSelector: '[data-tour="tab-checks"]',
-        requiredTab: "checks",
-        summary: "See pass/fail verdicts and affected consumers.",
-        prompt: "Click the highlighted 'Checks' tab.",
-        actionLabel: "View Checks",
-        runAction: () => {
-          setActiveTab("checks");
-        },
-        isAutoDone: () => checks.length > 0,
-      },
-      {
         id: "workspace_api_key",
-        title: "7. Workspace & API Key",
+        title: "Copy your API key",
         icon: Key,
         tourSelector: '[data-tour="workspace-api-key"]',
         requiredTab: "services",
-        summary: "Copy your API key or switch workspaces.",
+        summary: "Use your key to connect apps or automate pull request checks.",
         prompt: "Click 'API Key' or your profile in the top bar.",
-        actionLabel: "Open Workspace Settings",
+        actionLabel: "Open Settings",
         runAction: () => {
           onOpenAccountModal();
         },
         isAutoDone: () => Boolean(copiedKey),
-      },
-      {
-        id: "live_database_sync",
-        title: "8. Refresh Workspace",
-        icon: Database,
-        tourSelector: '[data-tour="refresh-telemetry"]',
-        requiredTab: "services",
-        summary: "Check connection status and refresh your data.",
-        prompt: "Click the refresh icon next to the status indicator.",
-        actionLabel: "Refresh Now",
-        runAction: () => {
-          onRefresh();
-          showToast("Workspace refreshed.", "info");
-        },
-        isAutoDone: () => Boolean(isLiveConnected),
       },
     ],
     [
       services,
       contracts,
       checks,
-      activeTab,
-      isLiveConnected,
       copiedKey,
       setActiveTab,
       onOpenRegisterService,
@@ -263,8 +218,6 @@ export default function FeatureChecklist({
       onOpenConsumerUsage,
       onOpenRunCheck,
       onOpenAccountModal,
-      onRefresh,
-      showToast,
     ]
   );
 
@@ -542,8 +495,8 @@ export default function FeatureChecklist({
 
   return (
     <>
-      {/* 1. Floating Launcher Pill */}
-      {!checklistCompleted && !tourActive && !isOpen && (
+      {/* 1. Floating Launcher Pill (authenticated workspace only) */}
+      {currentUser && !checklistCompleted && !tourActive && !isOpen && (
         <div className="fixed right-5 bottom-5 z-200">
           <button
             type="button"
@@ -657,7 +610,7 @@ export default function FeatureChecklist({
                       style={badgeOnBottom ? { bottom: "-24px" } : { top: "-24px" }}
                     >
                       <MousePointerClick size={11} />
-                      CLICK TO INTERACT
+                      Click here
                     </div>
                   </div>
                 </>
@@ -724,11 +677,11 @@ export default function FeatureChecklist({
                       <span>
                         {currentUser
                           ? activeTourStep.prompt
-                          : "Click Demo User to explore this step live."}
+                          : "Sign in or create an account to try this step live."}
                       </span>
                     </div>
 
-                    {currentUser ? (
+                    {currentUser && (
                       <button
                         type="button"
                         onClick={() => {
@@ -741,17 +694,6 @@ export default function FeatureChecklist({
                         <Play size={12} />
                         {activeTourStep.actionLabel}
                       </button>
-                    ) : (
-                      onDemoLogin && (
-                        <button
-                          type="button"
-                          onClick={() => onDemoLogin()}
-                          className="cg-btn-primary w-full py-1.5 text-xs"
-                        >
-                          <Play size={12} />
-                          Sign In Demo & Continue
-                        </button>
-                      )
                     )}
                   </div>
                 </div>
@@ -828,9 +770,9 @@ export default function FeatureChecklist({
                   <Compass size={15} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">Interactive Guide</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Getting Started</h3>
                   <p className="text-[11px] text-slate-500">
-                    {completedCount} of {totalItems} completed ({progressPercent}%)
+                    {completedCount} of {totalItems} done
                   </p>
                 </div>
               </div>
@@ -859,7 +801,7 @@ export default function FeatureChecklist({
               className="cg-btn-primary w-full py-2 text-xs"
             >
               <Play size={13} />
-              {nextPendingIndex >= 0 ? "Start Spotlight Tour" : "Replay Spotlight Tour"}
+              {nextPendingIndex >= 0 ? "Start Walkthrough" : "Replay Walkthrough"}
             </button>
           </div>
 
@@ -880,7 +822,7 @@ export default function FeatureChecklist({
                   <button
                     type="button"
                     onClick={(e) => toggleItem(item.id, e)}
-                    title={completed ? "Mark pending" : "Mark completed"}
+                    title={completed ? "Mark incomplete" : "Mark done"}
                     className={`shrink-0 ${
                       completed ? "text-emerald-600" : "text-slate-300 hover:text-slate-500"
                     }`}
@@ -893,10 +835,7 @@ export default function FeatureChecklist({
                     <div className="truncate text-[11px] text-slate-500">{item.summary}</div>
                   </div>
 
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                    <Crosshair size={11} />
-                    Try
-                  </span>
+                  <ArrowRight size={13} className="shrink-0 text-slate-400" />
                 </div>
               );
             })}
@@ -908,7 +847,7 @@ export default function FeatureChecklist({
               type="button"
               onClick={() => {
                 onResetProgress();
-                showToast("Guide progress reset.", "info");
+                showToast("Guide reset.", "info");
               }}
               className="cg-btn-ghost px-2 py-1 text-xs"
             >
@@ -925,11 +864,11 @@ export default function FeatureChecklist({
                 onSaveProgress(all, true);
                 setTourActive(false);
                 if (isOpen) onToggle();
-                showToast("Guide marked complete.", "success");
+                showToast("Guide hidden.", "success");
               }}
               className="cg-btn-ghost px-2 py-1 text-xs"
             >
-              <Check size={12} /> Complete & Hide
+              <Check size={12} /> Dismiss
             </button>
           </div>
         </div>
