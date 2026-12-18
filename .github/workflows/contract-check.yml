@@ -52,6 +52,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Run Unit Tests
         run: npm test
 
@@ -62,7 +65,7 @@ jobs:
           DATABASE_URL: postgres://contractguard:password@localhost:5432/contractguard
           REDIS_URL: redis://localhost:6379
         run: |
-          node src/server.js &
+          npx tsx src/server.ts &
           READY=0
           for i in $(seq 1 15); do
             if curl -sf http://localhost:4000/health > /dev/null; then

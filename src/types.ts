@@ -1,0 +1,81 @@
+export type FieldType = "string" | "number" | "boolean" | "object" | "array" | "null";
+
+export type InteractionType = "http_response" | "http_request" | "event";
+
+export interface SchemaField {
+  name: string;
+  type: FieldType;
+  required: boolean;
+  nullable?: boolean;
+  children?: SchemaField[];
+  items?: SchemaField;
+}
+
+export interface ContractSchema {
+  service: string;
+  endpoint: string;
+  interactionType?: InteractionType;
+  version: string;
+  fields: SchemaField[];
+}
+
+export interface ConsumerUsage {
+  id?: string;
+  consumerService: string;
+  producerService: string;
+  endpoint: string;
+  interactionType?: InteractionType;
+  fieldsUsed: string[];
+  lastReportedAt?: string | Date;
+}
+
+export type ChangeKind =
+  | "field_added"
+  | "field_removed"
+  | "type_changed"
+  | "required_removed"
+  | "required_added"
+  | "nullable_added"
+  | "nullable_removed";
+
+export type ChangeSeverity = "breaking" | "non_breaking" | "additive";
+
+export interface DiffChange {
+  path: string;
+  kind: ChangeKind;
+  severity: ChangeSeverity;
+  affectedConsumers: string[];
+  detail: string;
+}
+
+export interface DiffResult {
+  service: string;
+  endpoint: string;
+  fromVersion: string;
+  toVersion: string;
+  changes: DiffChange[];
+  verdict: "pass" | "fail";
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  apiKey: string;
+  checklistProgress: Record<string, boolean>;
+  checklistCompleted: boolean;
+  githubConnected?: boolean;
+  githubUsername?: string | null;
+  githubAvatarUrl?: string | null;
+  alertWebhookUrl?: string;
+  consumerTtlDays?: number;
+  createdAt: string | Date;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: User;
+    }
+  }
+}

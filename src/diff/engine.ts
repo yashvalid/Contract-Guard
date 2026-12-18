@@ -1,0 +1,211 @@
+import { flattenSchema } from "./flatten.js";
+import type {
+  ConsumerUsage,
+  ContractSchema,
+  DiffChange,
+  DiffResult,
+} from "../types.js";
+
+export function normalizeFieldPath(fieldPath: string): string {
+  if (!fieldPath) return "";
+  return fieldPath
+    .replace(/\.items(?=\.|$)/g, ".*")
+    .replace(/\.\d+(?=\.|$)/g, ".*");
+}
+
+export function getAffectedConsumers(
+  path: string,
+  consumers: ConsumerUsage[] = []
+): string[] {
+  const affected = new Set<string>();
+  const normalizedPath = normalizeFieldPath(path);
+
+  for (const consumer of consumers) {
+    const rawUsed = consumer.fieldsUsed || [];
+    const normalizedUsedList = rawUsed.map(normalizeFieldPath);
+
+    // If a consumer recorded both a parent ("address") and a child ("address.city"),
+    // treat the parent as a traversal step rather than a wildcard read of all siblings.
+    const leafUsedList = normalizedUsedList.filter(
+      (u) => !normalizedUsedList.some((other) => other !== u && other.startsWith(`${u}.`))
+    );
+
+    const matches = leafUsedList.some((used) => {
+      if (used === normalizedPath) return true;
+      // Consumer reads a child of the changed/removed parent path
+      if (used.startsWith(`${normalizedPath}.`)) return true;
+      // Consumer explicitly reads the whole parent object (with no narrower child paths)
+      if (normalizedPath.startsWith(`${used}.`)) return true;
+      return false;
+    });
+
+    if (matches) {
+      affected.add(consumer.consumerService);
+    }
+  }
+  return Array.from(affected);
+}
+
+export function diffContracts(
+  oldSchema: ContractSchema | null | undefined,
+  newSchema: ContractSchema,
+  consumers: ConsumerUsage[] = []
+): DiffResult {
+  const changes: DiffChange[] = [];
+  const interactionType =
+    newSchema.interactionType || oldSchema?.interactionType || "http_response";
+  const isInboundRequest = interactionType === "http_request";
+
+  const relevantConsumers = consumers.filter(
+    (c) =>
+      c.producerService === newSchema.service &&
+      c.endpoint === newSchema.endpoint &&
+      (!c.interactionType || c.interactionType === interactionType)
+  );
+
+  const newFlat = flattenSchema(newSchema.fields || []);
+
+  if (!oldSchema) {
+    for (const [path, field] of newFlat.entries()) {
+      changes.push({
+        path,
+        kind: "field_added",
+        severity: "additive",
+        affectedConsumers: [],
+        detail: `Initial field '${path}' added of type '${field.type}'.`,
+      });
+    }
+
+    return {
+      service: newSchema.service,
+      endpoint: newSchema.endpoint,
+      fromVersion: "none",
+      toVersion: newSchema.version,
+      changes,
+      verdict: "pass",
+    };
+  }
+
+  const oldFlat = flattenSchema(oldSchema.fields || []);
+
+  for (const [path, oldField] of oldFlat.entries()) {
+    const newField = newFlat.get(path);
+
+    if (!newField) {
+      const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
+      const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
+
+      changes.push({
+        path,
+        kind: "field_removed",
+        severity,
+        affectedConsumers,
+        detail:
+          affectedConsumers.length > 0
+            ? `Field '${path}' was removed. Breaks consumers: ${affectedConsumers.join(", ")}.`
+            : `Field '${path}' was removed. No active consumers read this field.`,
+      });
+      continue;
+    }
+
+    const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
+
+    if (oldField.type !== newField.type) {
+      const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
+      changes.push({
+        path,
+        kind: "type_changed",
+        severity,
+        affectedConsumers,
+        detail: `Field '${path}' type changed from '${oldField.type}' to '${newField.type}'.`,
+      });
+    }
+
+    // Requiredness changes depend on direction (request vs response/event)
+    if (oldField.required && !newField.required && !isInboundRequest) {
+      const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
+      changes.push({
+        path,
+        kind: "required_removed",
+        severity,
+        affectedConsumers,
+        detail: `Field '${path}' changed from required to optional in ${interactionType}.`,
+      });
+    } else if (!oldField.required && newField.required && isInboundRequest) {
+      changes.push({
+        path,
+        kind: "required_added",
+        severity: "breaking",
+        affectedConsumers,
+        detail: `Field '${path}' became required in http_request. Existing callers may omit it.`,
+      });
+    }
+
+    // Nullability changes depend on direction (request vs response/event)
+    const wasNullable = Boolean(oldField.nullable);
+    const isNullable = Boolean(newField.nullable);
+
+    if (!wasNullable && isNullable && !isInboundRequest) {
+      const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
+      changes.push({
+        path,
+        kind: "nullable_added",
+        severity,
+        affectedConsumers,
+        detail: `Field '${path}' became nullable in ${interactionType}. Consumers may not handle null.`,
+      });
+    } else if (wasNullable && !isNullable) {
+      if (isInboundRequest) {
+        changes.push({
+          path,
+          kind: "nullable_removed",
+          severity: "breaking",
+          affectedConsumers,
+          detail: `Field '${path}' is no longer nullable in http_request. Existing callers may send null.`,
+        });
+      } else {
+        changes.push({
+          path,
+          kind: "nullable_removed",
+          severity: "non_breaking",
+          affectedConsumers,
+          detail: `Field '${path}' is no longer nullable (consumers receive stricter guarantee).`,
+        });
+      }
+    }
+  }
+
+  for (const [path, newField] of newFlat.entries()) {
+    if (!oldFlat.has(path)) {
+      if (newField.required && isInboundRequest) {
+        changes.push({
+          path,
+          kind: "required_added",
+          severity: "breaking",
+          affectedConsumers: [],
+          detail: `New required field '${path}' added to http_request. Existing callers won't supply it.`,
+        });
+      } else {
+        changes.push({
+          path,
+          kind: "field_added",
+          severity: "additive",
+          affectedConsumers: [],
+          detail: `New ${newField.required ? "required" : "optional"} field '${path}' added to ${interactionType} (additive).`,
+        });
+      }
+    }
+  }
+
+  const hasBreaking = changes.some((c) => c.severity === "breaking");
+  const verdict = hasBreaking ? "fail" : "pass";
+
+  return {
+    service: newSchema.service,
+    endpoint: newSchema.endpoint,
+    fromVersion: oldSchema.version,
+    toVersion: newSchema.version,
+    changes,
+    verdict,
+  };
+}
