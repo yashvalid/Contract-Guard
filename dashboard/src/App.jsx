@@ -40,8 +40,11 @@ import {
   Download,
   Trash2,
   Bell,
+  Share2,
 } from "lucide-react";
 import FeatureChecklist from "./FeatureChecklist.jsx";
+import InsightsTab from "./InsightsTab.jsx";
+import GraphSimulatorTab from "./GraphSimulatorTab.jsx";
 
 const INTERACTION_LABELS = {
   http_response: "Response",
@@ -1800,6 +1803,18 @@ npm run ci:check`}
                 count: checks.length,
                 tour: "tab-checks",
               },
+              {
+                id: "insights",
+                label: "Insights & Schema",
+                icon: Sparkles,
+                count: null,
+              },
+              {
+                id: "graph",
+                label: "Graph & Simulator",
+                icon: Share2,
+                count: null,
+              },
             ].map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -2645,6 +2660,25 @@ npm run ci:check`}
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB 4: INSIGHTS & SCHEMA TOOLS */}
+        {activeTab === "insights" && (
+          <InsightsTab
+            apiFetch={apiFetch}
+            services={services}
+            showToast={showToast}
+            onContractsImported={fetchData}
+          />
+        )}
+
+        {/* TAB 5: DEPENDENCY GRAPH & WHAT-IF SIMULATOR */}
+        {activeTab === "graph" && (
+          <GraphSimulatorTab
+            apiFetch={apiFetch}
+            services={services}
+            showToast={showToast}
+          />
         )}
       </main>
 
