@@ -3,16 +3,19 @@
   "version": "1.0.0",
   "description": "Usage-aware contract-testing and schema-drift detection platform for microservices",
   "type": "module",
-  "main": "src/server.js",
+  "main": "dist/src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "build": "tsc -p tsconfig.build.json && node -e \"import('fs').then(fs => fs.copyFileSync('src/db/schema.sql', 'dist/src/db/schema.sql'))\"",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/server.ts",
+    "start:prod": "node dist/src/server.js",
+    "dev": "tsx watch src/server.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "worker": "node --watch src/workers/notificationWorker.js",
-    "ci:check": "node ci/check-contracts.js",
-    "ci:extract": "node ci/extract-contracts.js",
-    "ci:infer": "node ci/infer-contracts.js"
+    "worker": "tsx watch src/workers/notificationWorker.ts",
+    "ci:check": "tsx ci/check-contracts.ts",
+    "ci:extract": "tsx ci/extract-contracts.ts",
+    "ci:infer": "tsx ci/infer-contracts.ts"
   },
   "keywords": [
     "contract-testing",
@@ -36,6 +39,15 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/js-yaml": "^4.0.9",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^3.0.6"
   }
 }

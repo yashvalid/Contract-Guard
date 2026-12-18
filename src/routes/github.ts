@@ -14,9 +14,15 @@ import {
   getLatestContract,
   getConsumerUsageForProducer,
   recordCheck,
+  type ContractRecord,
 } from "../registry/service.js";
 import { diffContracts } from "../diff/engine.js";
-import { extractContractsFromOpenApi, parseSpecText } from "../extract/openapi.js";
+import {
+  extractContractsFromOpenApi,
+  parseSpecText,
+  type OpenApiDocument,
+} from "../extract/openapi.js";
+import type { ContractSchema, DiffResult, InteractionType, SchemaField } from "../types.js";
 
 const SPEC_CANDIDATE_PATHS = [
   "contracts.json",
@@ -35,6 +41,45 @@ const SPEC_CANDIDATE_PATHS = [
   "spec/openapi.json",
 ];
 
+interface HttpError extends Error {
+  status?: number;
+}
+
+interface GitHubUser {
+  login: string;
+  name?: string | null;
+  email?: string | null;
+  avatar_url?: string | null;
+}
+
+interface GitHubEmail {
+  email: string;
+  primary: boolean;
+  verified: boolean;
+}
+
+interface GitHubRepo {
+  id: number;
+  name: string;
+  full_name: string;
+  owner?: { login?: string };
+  html_url: string;
+  description: string | null;
+  private: boolean;
+  default_branch: string;
+  updated_at: string;
+}
+
+interface OAuthStatePayload {
+  mode?: string;
+  userId?: string;
+  nonce?: string;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function getOAuthConfig() {
   const clientId = process.env.GITHUB_CLIENT_ID || "";
   const clientSecret = process.env.GITHUB_CLIENT_SECRET || "";
@@ -52,7 +97,7 @@ function getOAuthConfig() {
   };
 }
 
-async function fetchGitHubJson(url, token) {
+async function fetchGitHubJson<T>(url: string, token: string): Promise<T> {
   const res = await fetch(url, {
     headers: {
       Accept: "application/vnd.github+json",
@@ -62,17 +107,17 @@ async function fetchGitHubJson(url, token) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    const err = new Error(`GitHub API error (${res.status}): ${errText}`);
+    const err: HttpError = new Error(`GitHub API error (${res.status}): ${errText}`);
     err.status = res.status;
     throw err;
   }
-  return res.json();
+  return (await res.json()) as T;
 }
 
 export const githubOAuthCallbackRouter = Router();
 
 // Public: Start GitHub OAuth sign-in / sign-up
-githubOAuthCallbackRouter.get("/github", (req, res) => {
+githubOAuthCallbackRouter.get("/github", (_req, res) => {
   const { clientId, callbackUrl, stateSecret, frontendUrl, configured } = getOAuthConfig();
 
   if (!configured) {
@@ -112,9 +157,9 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
     return;
   }
 
-  let decodedState;
+  let decodedState: OAuthStatePayload;
   try {
-    decodedState = jwt.verify(String(state), stateSecret);
+    decodedState = jwt.verify(String(state), stateSecret) as OAuthStatePayload;
   } catch {
     res.redirect(`${frontendUrl}?github_error=invalid_state`);
     return;
@@ -135,7 +180,11 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
       }),
     });
 
-    const tokenData = await tokenRes.json();
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    };
     if (!tokenData.access_token) {
       res.redirect(
         `${frontendUrl}?github_error=${encodeURIComponent(
@@ -145,13 +194,16 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
       return;
     }
 
-    const ghUser = await fetchGitHubJson("https://api.github.com/user", tokenData.access_token);
+    const ghUser = await fetchGitHubJson<GitHubUser>(
+      "https://api.github.com/user",
+      tokenData.access_token
+    );
 
     if (decodedState.mode === "login") {
       let primaryEmail = ghUser.email || null;
       if (!primaryEmail) {
         try {
-          const emails = await fetchGitHubJson(
+          const emails = await fetchGitHubJson<GitHubEmail[]>(
             "https://api.github.com/user/emails",
             tokenData.access_token
           );
@@ -180,6 +232,11 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
       return;
     }
 
+    if (!decodedState.userId) {
+      res.redirect(`${frontendUrl}?github_error=invalid_state`);
+      return;
+    }
+
     await saveGitHubConnection(decodedState.userId, {
       accessToken: tokenData.access_token,
       username: ghUser.login,
@@ -202,7 +259,8 @@ githubRouter.get("/connect", (req, res) => {
   if (!configured) {
     if (req.headers.accept?.includes("application/json")) {
       res.status(501).json({
-        error: "GitHub OAuth is not configured on the server (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET).",
+        error:
+          "GitHub OAuth is not configured on the server (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET).",
       });
       return;
     }
@@ -211,7 +269,7 @@ githubRouter.get("/connect", (req, res) => {
   }
 
   const state = jwt.sign(
-    { userId: req.user.id, nonce: crypto.randomBytes(8).toString("hex") },
+    { userId: req.user!.id, nonce: crypto.randomBytes(8).toString("hex") },
     stateSecret,
     { expiresIn: "10m" }
   );
@@ -230,37 +288,37 @@ githubRouter.get("/connect", (req, res) => {
 githubRouter.get("/status", async (req, res) => {
   try {
     const { configured } = getOAuthConfig();
-    const gh = await getGitHubToken(req.user.id);
+    const gh = await getGitHubToken(req.user!.id);
     res.json({
       configured,
       connected: Boolean(gh?.accessToken),
       username: gh?.username || null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
 // Disconnect GitHub
 githubRouter.post("/disconnect", async (req, res) => {
   try {
-    await clearGitHubConnection(req.user.id);
+    await clearGitHubConnection(req.user!.id);
     res.json({ disconnected: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
 // List user's GitHub repositories
 githubRouter.get("/repos", async (req, res) => {
   try {
-    const gh = await getGitHubToken(req.user.id);
+    const gh = await getGitHubToken(req.user!.id);
     if (!gh?.accessToken) {
       res.status(400).json({ error: "GitHub account not connected" });
       return;
     }
 
-    const repos = await fetchGitHubJson(
+    const repos = await fetchGitHubJson<GitHubRepo[]>(
       "https://api.github.com/user/repos?sort=updated&per_page=50&affiliation=owner,collaborator,organization_member",
       gh.accessToken
     );
@@ -279,20 +337,35 @@ githubRouter.get("/repos", async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(err.status === 401 ? 401 : 500).json({ error: err.message });
+    const status = (err as HttpError).status === 401 ? 401 : 500;
+    res.status(status).json({ error: errorMessage(err) });
   }
 });
 
 // Import a GitHub repo as a service and auto-scan for contracts.json / OpenAPI specs
 githubRouter.post("/repos/scan", async (req, res) => {
   try {
-    const { owner, repo, serviceName, branch, specPath, mode = "publish" } = req.body || {};
+    const {
+      owner,
+      repo,
+      serviceName,
+      branch,
+      specPath,
+      mode = "publish",
+    } = (req.body || {}) as {
+      owner?: string;
+      repo?: string;
+      serviceName?: string;
+      branch?: string;
+      specPath?: string;
+      mode?: string;
+    };
     if (!owner || !repo) {
       res.status(400).json({ error: "owner and repo are required" });
       return;
     }
 
-    const gh = await getGitHubToken(req.user.id);
+    const gh = await getGitHubToken(req.user!.id);
     if (!gh?.accessToken) {
       res.status(400).json({ error: "GitHub account not connected" });
       return;
@@ -300,19 +373,20 @@ githubRouter.post("/repos/scan", async (req, res) => {
 
     const targetService = (serviceName || repo).trim();
     const repoUrl = `https://github.com/${owner}/${repo}`;
-    const service = await registerService(req.user.id, targetService, repoUrl);
+    const service = await registerService(req.user!.id, targetService, repoUrl);
 
-    let specFile = null;
-    let parsedDoc = null;
-    const candidates = specPath && specPath.trim()
-      ? [specPath.trim().replace(/^\/+/, "")]
-      : SPEC_CANDIDATE_PATHS;
+    let specFile: string | null = null;
+    let parsedDoc: unknown = null;
+    const candidates =
+      specPath && specPath.trim()
+        ? [specPath.trim().replace(/^\/+/, "")]
+        : SPEC_CANDIDATE_PATHS;
 
     for (const candidate of candidates) {
       const refQuery = branch ? `?ref=${encodeURIComponent(branch)}` : "";
       const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${candidate}${refQuery}`;
       try {
-        const fileMeta = await fetchGitHubJson(url, gh.accessToken);
+        const fileMeta = await fetchGitHubJson<{ content?: string }>(url, gh.accessToken);
         if (fileMeta?.content) {
           const decoded = Buffer.from(fileMeta.content, "base64").toString("utf-8");
           parsedDoc = parseSpecText(decoded);
@@ -320,8 +394,11 @@ githubRouter.post("/repos/scan", async (req, res) => {
           break;
         }
       } catch (err) {
-        if (err.status !== 404) {
-          console.warn(`Skipping ${candidate} in ${owner}/${repo}:`, err.message);
+        if ((err as HttpError).status !== 404) {
+          console.warn(
+            `Skipping ${candidate} in ${owner}/${repo}:`,
+            errorMessage(err)
+          );
         }
       }
     }
@@ -337,29 +414,38 @@ githubRouter.post("/repos/scan", async (req, res) => {
       return;
     }
 
-    let extracted = [];
-    if (parsedDoc.paths && (parsedDoc.openapi || parsedDoc.swagger)) {
-      extracted = extractContractsFromOpenApi(parsedDoc, { service: targetService });
+    let extracted: ContractSchema[] = [];
+    const openApiCandidate = parsedDoc as OpenApiDocument;
+    if (
+      !Array.isArray(parsedDoc) &&
+      openApiCandidate.paths &&
+      (openApiCandidate.openapi || openApiCandidate.swagger)
+    ) {
+      extracted = extractContractsFromOpenApi(openApiCandidate, {
+        service: targetService,
+      });
     } else {
-      const rawList = Array.isArray(parsedDoc) ? parsedDoc : [parsedDoc];
+      const rawList = (Array.isArray(parsedDoc) ? parsedDoc : [parsedDoc]) as Partial<
+        ContractSchema
+      >[];
       extracted = rawList.map((c) => ({
         service: c.service || targetService,
-        endpoint: c.endpoint,
-        interactionType: c.interactionType || "http_response",
+        endpoint: c.endpoint || "",
+        interactionType: (c.interactionType || "http_response") as InteractionType,
         version: c.version || "1.0.0",
-        fields: c.fields || [],
+        fields: (c.fields || []) as SchemaField[],
       }));
     }
 
-    const consumers = await getConsumerUsageForProducer(req.user.id, targetService);
-    const checks = [];
-    const published = [];
+    const consumers = await getConsumerUsageForProducer(req.user!.id, targetService);
+    const checks: DiffResult[] = [];
+    const published: ContractRecord[] = [];
 
     for (const contract of extracted) {
       if (!contract.endpoint || !Array.isArray(contract.fields)) continue;
 
       const oldSchema = await getLatestContract(
-        req.user.id,
+        req.user!.id,
         contract.service,
         contract.endpoint,
         contract.interactionType
@@ -368,7 +454,7 @@ githubRouter.post("/repos/scan", async (req, res) => {
       if (oldSchema || mode === "check") {
         const diffResult = diffContracts(oldSchema, contract, consumers);
         await recordCheck(
-          req.user.id,
+          req.user!.id,
           contract.service,
           contract.endpoint,
           oldSchema?.version || null,
@@ -382,10 +468,10 @@ githubRouter.post("/repos/scan", async (req, res) => {
 
       if (mode !== "check") {
         const saved = await publishContract(
-          req.user.id,
+          req.user!.id,
           contract.service,
           contract.endpoint,
-          contract.interactionType,
+          contract.interactionType || "http_response",
           contract.version,
           contract.fields
         );
@@ -402,6 +488,6 @@ githubRouter.post("/repos/scan", async (req, res) => {
       message: `Imported ${targetService} from ${owner}/${repo} (${specFile}: ${extracted.length} contract(s)).`,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });

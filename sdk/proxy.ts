@@ -9,32 +9,34 @@ const IGNORED_PROPS = new Set([
   "inspect",
 ]);
 
-function isArrayIndex(prop) {
-  return typeof prop === "string" && /^\d+$/.test(prop);
+function isArrayIndex(prop: string): boolean {
+  return /^\d+$/.test(prop);
 }
 
 export class UsageTracker {
-  constructor(targetSet = null) {
+  recordedPaths: Set<string>;
+
+  constructor(targetSet: Set<string> | null = null) {
     this.recordedPaths = targetSet instanceof Set ? targetSet : new Set();
   }
 
-  getPaths() {
+  getPaths(): string[] {
     return Array.from(this.recordedPaths);
   }
 
-  clear() {
+  clear(): void {
     this.recordedPaths.clear();
   }
 
-  createProxy(target, prefix = "") {
+  createProxy<T>(target: T, prefix = ""): T {
     if (typeof target !== "object" || target === null) {
       return target;
     }
 
     const tracker = this;
 
-    return new Proxy(target, {
-      get(obj, prop, receiver) {
+    return new Proxy(target as object, {
+      get(obj: Record<string | symbol, unknown>, prop: string | symbol, receiver: unknown) {
         if (
           typeof prop === "symbol" ||
           IGNORED_PROPS.has(prop) ||
@@ -49,7 +51,11 @@ export class UsageTracker {
           return typeof value === "function" ? value.bind(receiver) : value;
         }
 
-        if (!isArray && prop in Object.prototype && !Object.prototype.hasOwnProperty.call(obj, prop)) {
+        if (
+          !isArray &&
+          prop in Object.prototype &&
+          !Object.prototype.hasOwnProperty.call(obj, prop)
+        ) {
           return Reflect.get(obj, prop, receiver);
         }
 
@@ -70,6 +76,6 @@ export class UsageTracker {
         tracker.recordedPaths.add(currentPath);
         return val;
       },
-    });
+    }) as T;
   }
 }

@@ -1,4 +1,6 @@
-function detectValueType(value) {
+import type { FieldType, SchemaField } from "../types.js";
+
+function detectValueType(value: unknown): FieldType {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   const t = typeof value;
@@ -8,7 +10,11 @@ function detectValueType(value) {
   return "string";
 }
 
-function inferFieldFromValues(name, values, totalParentSamples) {
+function inferFieldFromValues(
+  name: string,
+  values: unknown[],
+  totalParentSamples: number
+): SchemaField {
   const presentCount = values.length;
   const required = presentCount === totalParentSamples;
   const hasNull = values.some((v) => v === null);
@@ -24,7 +30,7 @@ function inferFieldFromValues(name, values, totalParentSamples) {
   }
 
   const primaryType = detectValueType(nonNullValues[0]);
-  const field = {
+  const field: SchemaField = {
     name,
     type: primaryType,
     required,
@@ -33,14 +39,15 @@ function inferFieldFromValues(name, values, totalParentSamples) {
 
   if (primaryType === "object") {
     const objectSamples = nonNullValues.filter(
-      (v) => typeof v === "object" && v !== null && !Array.isArray(v)
+      (v): v is Record<string, unknown> =>
+        typeof v === "object" && v !== null && !Array.isArray(v)
     );
     const children = inferFieldsFromSamples(objectSamples);
     if (children.length > 0) {
       field.children = children;
     }
   } else if (primaryType === "array") {
-    const allElements = [];
+    const allElements: unknown[] = [];
     for (const arr of nonNullValues) {
       if (Array.isArray(arr)) {
         for (const el of arr) allElements.push(el);
@@ -59,33 +66,39 @@ function inferFieldFromValues(name, values, totalParentSamples) {
  * - A field present in every sample is marked `required: true`; omitted in any sample -> `required: false`.
  * - A field that is `null` in any sample is marked `nullable: true`.
  */
-export function inferFieldsFromSamples(samples) {
+export function inferFieldsFromSamples(samples: unknown): SchemaField[] {
   const validObjects = (Array.isArray(samples) ? samples : [samples]).filter(
-    (s) => typeof s === "object" && s !== null && !Array.isArray(s)
+    (s): s is Record<string, unknown> =>
+      typeof s === "object" && s !== null && !Array.isArray(s)
   );
 
   if (validObjects.length === 0) return [];
 
-  const valuesByKey = new Map();
+  const valuesByKey = new Map<string, unknown[]>();
   for (const obj of validObjects) {
     for (const [key, val] of Object.entries(obj)) {
       if (val === undefined) continue;
-      if (!valuesByKey.has(key)) valuesByKey.set(key, []);
-      valuesByKey.get(key).push(val);
+      let list = valuesByKey.get(key);
+      if (!list) {
+        list = [];
+        valuesByKey.set(key, list);
+      }
+      list.push(val);
     }
   }
 
-  const fields = [];
+  const fields: SchemaField[] = [];
   for (const [key, values] of valuesByKey.entries()) {
     fields.push(inferFieldFromValues(key, values, validObjects.length));
   }
   return fields;
 }
 
-export function inferFieldsFromPayload(payload) {
+export function inferFieldsFromPayload(payload: unknown): SchemaField[] {
   if (Array.isArray(payload)) {
     const itemObjects = payload.filter(
-      (s) => typeof s === "object" && s !== null && !Array.isArray(s)
+      (s): s is Record<string, unknown> =>
+        typeof s === "object" && s !== null && !Array.isArray(s)
     );
     if (itemObjects.length > 0) {
       return inferFieldsFromSamples(itemObjects);
@@ -98,10 +111,13 @@ export function inferFieldsFromPayload(payload) {
 /**
  * Normalizes concrete URL path segments (UUIDs, numeric IDs) into parameterized routes.
  */
-export function normalizeRoutePath(rawPath) {
+export function normalizeRoutePath(rawPath: string | undefined): string {
   if (!rawPath || typeof rawPath !== "string") return "/";
   const clean = rawPath.split("?")[0];
   return clean
-    .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, "/:id")
+    .replace(
+      /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi,
+      "/:id"
+    )
     .replace(/\/\d+(?=\/|$)/g, "/:id");
 }

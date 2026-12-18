@@ -10,15 +10,14 @@ const { Pool } = pg;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const connectionString =
-  process.env.DATABASE_URL;
+const connectionString = process.env.DATABASE_URL;
 
 export const pool = new Pool({
   connectionString,
   connectionTimeoutMillis: 3000,
 });
 
-export async function initDb() {
+export async function initDb(): Promise<void> {
   const client = await pool.connect();
   try {
     const schemaSqlPath = path.join(__dirname, "schema.sql");

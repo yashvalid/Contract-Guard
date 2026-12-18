@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { extractContractsFromOpenApi, parseSpecText } from "../src/extract/openapi.js";
+import {
+  extractContractsFromOpenApi,
+  parseSpecText,
+  type OpenApiDocument,
+} from "../src/extract/openapi.js";
 import { diffContracts } from "../src/diff/engine.js";
 
 describe("OpenAPI Contract Extractor", () => {
@@ -81,27 +85,34 @@ describe("OpenAPI Contract Extractor", () => {
 
     const getRes = contracts.find(
       (c) => c.endpoint === "GET /users/{id}" && c.interactionType === "http_response"
-    );
+    )!;
     expect(getRes.service).toBe("user-service");
     expect(getRes.version).toBe("1.0.0");
 
     const ageField = getRes.fields.find((f) => f.name === "age");
-    expect(ageField).toEqual({ name: "age", type: "number", required: false, nullable: true });
+    expect(ageField).toEqual({
+      name: "age",
+      type: "number",
+      required: false,
+      nullable: true,
+    });
 
-    const addrField = getRes.fields.find((f) => f.name === "address");
-    expect(addrField.children.map((c) => c.name)).toEqual(["city", "zip"]);
+    const addrField = getRes.fields.find((f) => f.name === "address")!;
+    expect(addrField.children!.map((c) => c.name)).toEqual(["city", "zip"]);
 
     const postReq = contracts.find(
       (c) => c.endpoint === "POST /users" && c.interactionType === "http_request"
-    );
-    expect(postReq.fields.find((f) => f.name === "email").required).toBe(true);
+    )!;
+    expect(postReq.fields.find((f) => f.name === "email")!.required).toBe(true);
   });
 
   it("feeds directly into diffContracts to catch breaking changes", () => {
-    const [v1] = extractContractsFromOpenApi(sampleOpenApiV1, { service: "user-service" });
+    const [v1] = extractContractsFromOpenApi(sampleOpenApiV1, {
+      service: "user-service",
+    });
     const v2Spec = structuredClone(sampleOpenApiV1);
     v2Spec.info.version = "2.0.0";
-    delete v2Spec.components.schemas.Address.properties.zip;
+    delete (v2Spec.components.schemas.Address.properties as Record<string, unknown>).zip;
 
     const [v2] = extractContractsFromOpenApi(v2Spec, { service: "user-service" });
 
@@ -147,7 +158,7 @@ paths:
                   paid:
                     type: boolean
 `;
-    const doc = parseSpecText(yamlSpec);
+    const doc = parseSpecText(yamlSpec) as OpenApiDocument;
     const contracts = extractContractsFromOpenApi(doc);
     expect(contracts).toHaveLength(1);
     expect(contracts[0].service).toBe("billing-api");

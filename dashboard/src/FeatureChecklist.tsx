@@ -1,4 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import type { LucideIcon } from "lucide-react";
+import type {
+  CheckItem,
+  ContractItem,
+  DashboardUser,
+  ServiceItem,
+  ToastType,
+} from "./types.ts";
 import {
   ListChecks,
   CheckCircle2,
@@ -21,6 +29,58 @@ import {
   Play,
   MousePointerClick,
 } from "lucide-react";
+
+interface TargetRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  bottom: number;
+  right: number;
+}
+
+interface ChecklistStep {
+  id: string;
+  title: string;
+  icon: LucideIcon;
+  tourSelector: string;
+  requiredTab: string;
+  summary: string;
+  prompt: string;
+  actionLabel: string;
+  runAction: () => void;
+  isAutoDone: () => boolean;
+}
+
+export interface FeatureChecklistProps {
+  isOpen: boolean;
+  onToggle: () => void;
+  tourActive?: boolean;
+  setTourActive?: React.Dispatch<React.SetStateAction<boolean>>;
+  tourStepIndex?: number;
+  setTourStepIndex?: React.Dispatch<React.SetStateAction<number>>;
+  services?: ServiceItem[];
+  contracts?: ContractItem[];
+  checks?: CheckItem[];
+  currentUser?: DashboardUser | null;
+  activeTab?: string;
+  setActiveTab?: (tab: string) => void;
+  onOpenRegisterService?: () => void;
+  onOpenPublishContract?: () => void;
+  onOpenConsumerUsage?: () => void;
+  onOpenRunCheck?: () => void;
+  onOpenAccountModal?: () => void;
+  onRefresh?: () => void;
+  onDemoLogin?: (() => void) | null;
+  isModalOpen?: boolean;
+  isLiveConnected?: boolean;
+  copiedKey?: boolean;
+  showToast?: (message: string, type?: ToastType) => void;
+  checklistProgress?: Record<string, boolean>;
+  checklistCompleted?: boolean;
+  onSaveProgress?: (items: Record<string, boolean>, completed: boolean) => void;
+  onResetProgress?: () => void;
+}
 
 export default function FeatureChecklist({
   isOpen,
@@ -50,7 +110,7 @@ export default function FeatureChecklist({
   checklistCompleted = false,
   onSaveProgress = () => {},
   onResetProgress = () => {},
-}) {
+}: FeatureChecklistProps) {
   const [localTourActive, setLocalTourActive] = useState(false);
   const [localTourStepIndex, setLocalTourStepIndex] = useState(0);
   const tourActive = externalTourActive !== undefined ? externalTourActive : localTourActive;
@@ -59,7 +119,7 @@ export default function FeatureChecklist({
     externalTourStepIndex !== undefined ? externalTourStepIndex : localTourStepIndex;
   const setTourStepIndex = externalSetTourStepIndex || setLocalTourStepIndex;
 
-  const [targetRect, setTargetRect] = useState(null);
+  const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const [viewport, setViewport] = useState({
     w: typeof window !== "undefined" ? window.innerWidth : 1280,
     h: typeof window !== "undefined" ? window.innerHeight : 800,
@@ -67,9 +127,9 @@ export default function FeatureChecklist({
   const [cardSize, setCardSize] = useState({ w: 360, h: 230 });
   const [interactedInStep, setInteractedInStep] = useState(false);
 
-  const cardRef = useRef(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
-  const checklistItems = useMemo(
+  const checklistItems = useMemo<ChecklistStep[]>(
     () => [
       {
         id: "register_service",
@@ -209,7 +269,7 @@ export default function FeatureChecklist({
   );
 
   const isItemCompleted = useCallback(
-    (item) => {
+    (item: ChecklistStep | undefined) => {
       if (!item) return false;
       if (checklistProgress[item.id] !== undefined) {
         return checklistProgress[item.id];
@@ -225,7 +285,7 @@ export default function FeatureChecklist({
   const nextPendingIndex = checklistItems.findIndex((item) => !isItemCompleted(item));
 
   const markItemCompleted = useCallback(
-    (itemId) => {
+    (itemId: string) => {
       const updated = { ...checklistProgress, [itemId]: true };
       const willBeAllDone = checklistItems.every((item) =>
         item.id === itemId
@@ -239,7 +299,7 @@ export default function FeatureChecklist({
     [checklistProgress, checklistItems, onSaveProgress]
   );
 
-  const toggleItem = (itemId, e) => {
+  const toggleItem = (itemId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const item = checklistItems.find((i) => i.id === itemId);
     const nextVal = !isItemCompleted(item);
@@ -255,7 +315,7 @@ export default function FeatureChecklist({
   };
 
   const startSpotlightStep = useCallback(
-    (index) => {
+    (index: number) => {
       const clampedIdx = Math.max(0, Math.min(checklistItems.length - 1, index));
       const step = checklistItems[clampedIdx];
       if (!step) return;
@@ -286,7 +346,7 @@ export default function FeatureChecklist({
       }
     };
     updateCardSize();
-    let ro;
+    let ro: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(updateCardSize);
       ro.observe(cardRef.current);
@@ -306,8 +366,8 @@ export default function FeatureChecklist({
       setActiveTab(activeTourStep.requiredTab);
     }
 
-    let attachedElement = null;
-    let rafId = null;
+    let attachedElement: Element | null = null;
+    let rafId: number | null = null;
     let hasScrolledForStep = false;
 
     const handleTargetClick = () => {
@@ -394,7 +454,7 @@ export default function FeatureChecklist({
   ]);
 
   useEffect(() => {
-    const onKeyDown = (e) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (tourActive) setTourActive(false);
         else if (isOpen) onToggle();
@@ -858,7 +918,7 @@ export default function FeatureChecklist({
             <button
               type="button"
               onClick={() => {
-                const all = {};
+                const all: Record<string, boolean> = {};
                 checklistItems.forEach((i) => {
                   all[i.id] = true;
                 });

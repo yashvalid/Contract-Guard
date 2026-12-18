@@ -1,7 +1,12 @@
-export function flattenSchema(fields, parentPath = "") {
-  const map = new Map();
+import type { SchemaField } from "../types.js";
 
-  function traverse(fieldList, currentPath) {
+export function flattenSchema(
+  fields: SchemaField[] | undefined,
+  parentPath = ""
+): Map<string, SchemaField> {
+  const map = new Map<string, SchemaField>();
+
+  function traverse(fieldList: SchemaField[], currentPath: string): void {
     for (const field of fieldList) {
       const fieldPath = currentPath ? `${currentPath}.${field.name}` : field.name;
       map.set(fieldPath, field);

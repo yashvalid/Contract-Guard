@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type CookieOptions, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import {
   registerUser,
@@ -14,7 +14,7 @@ import {
 export const authRouter = Router();
 
 export const COOKIE_NAME = "token";
-export const COOKIE_OPTIONS = {
+export const COOKIE_OPTIONS: CookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "lax",
@@ -33,6 +33,10 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // POST /auth/register
 authRouter.post("/register", async (req, res) => {
   try {
@@ -45,7 +49,7 @@ authRouter.post("/register", async (req, res) => {
     res.cookie(COOKIE_NAME, result.token, COOKIE_OPTIONS);
     res.status(201).json(result);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: errorMessage(err) });
   }
 });
 
@@ -61,12 +65,12 @@ authRouter.post("/login", async (req, res) => {
     res.cookie(COOKIE_NAME, result.token, COOKIE_OPTIONS);
     res.json(result);
   } catch (err) {
-    res.status(401).json({ error: err.message });
+    res.status(401).json({ error: errorMessage(err) });
   }
 });
 
 // POST /auth/logout
-authRouter.post("/logout", (req, res) => {
+authRouter.post("/logout", (_req, res) => {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -84,17 +88,20 @@ authRouter.get("/me", authenticateUser, async (req, res) => {
 // POST /auth/regenerate-api-key
 authRouter.post("/regenerate-api-key", authenticateUser, async (req, res) => {
   try {
-    const newApiKey = await regenerateApiKey(req.user.id);
+    const newApiKey = await regenerateApiKey(req.user!.id);
     res.json({ apiKey: newApiKey });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
 // PUT /auth/settings
 authRouter.put("/settings", authenticateUser, async (req, res) => {
   try {
-    const { alertWebhookUrl, consumerTtlDays } = req.body || {};
+    const { alertWebhookUrl, consumerTtlDays } = (req.body || {}) as {
+      alertWebhookUrl?: string;
+      consumerTtlDays?: number | string;
+    };
     if (alertWebhookUrl && typeof alertWebhookUrl === "string" && alertWebhookUrl.trim()) {
       try {
         const parsed = new URL(alertWebhookUrl.trim());
@@ -107,21 +114,20 @@ authRouter.put("/settings", authenticateUser, async (req, res) => {
         return;
       }
     }
-    const updatedUser = await updateWorkspaceSettings(req.user.id, {
-      alertWebhookUrl: alertWebhookUrl ?? req.user.alertWebhookUrl,
-      consumerTtlDays: consumerTtlDays ?? req.user.consumerTtlDays,
+    const updatedUser = await updateWorkspaceSettings(req.user!.id, {
+      alertWebhookUrl: alertWebhookUrl ?? req.user!.alertWebhookUrl,
+      consumerTtlDays: consumerTtlDays ?? req.user!.consumerTtlDays,
     });
     res.json({ user: updatedUser });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
-// GET /auth/checklist (or /api/auth/checklist)
-// Fetches the user's checklist progress & completed status directly from PostgreSQL
+// GET /auth/checklist
 authRouter.get("/checklist", authenticateUser, async (req, res) => {
   try {
-    const user = await getUserById(req.user.id);
+    const user = await getUserById(req.user!.id);
     if (!user) {
       res.status(404).json({ error: "User not found" });
       return;
@@ -131,16 +137,18 @@ authRouter.get("/checklist", authenticateUser, async (req, res) => {
       checklistCompleted: Boolean(user.checklistCompleted),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
-// PUT /auth/checklist (or /api/auth/checklist)
-// Saves user checklist progress & completed status directly to PostgreSQL
+// PUT /auth/checklist
 authRouter.put("/checklist", authenticateUser, async (req, res) => {
   try {
-    const { items, completed } = req.body || {};
-    const updatedUser = await updateChecklistProgress(req.user.id, {
+    const { items, completed } = (req.body || {}) as {
+      items?: Record<string, boolean>;
+      completed?: boolean;
+    };
+    const updatedUser = await updateChecklistProgress(req.user!.id, {
       items: typeof items === "object" && items !== null ? items : {},
       completed: Boolean(completed),
     });
@@ -151,15 +159,14 @@ authRouter.put("/checklist", authenticateUser, async (req, res) => {
       checklistCompleted: updatedUser.checklistCompleted,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
-// POST /auth/checklist/reset (or /api/auth/checklist/reset)
-// Resets user's checklist in PostgreSQL
+// POST /auth/checklist/reset
 authRouter.post("/checklist/reset", authenticateUser, async (req, res) => {
   try {
-    const updatedUser = await updateChecklistProgress(req.user.id, {
+    await updateChecklistProgress(req.user!.id, {
       items: {},
       completed: false,
     });
@@ -169,7 +176,7 @@ authRouter.post("/checklist/reset", authenticateUser, async (req, res) => {
       checklistCompleted: false,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: errorMessage(err) });
   }
 });
 
@@ -177,10 +184,14 @@ authRouter.post("/checklist/reset", authenticateUser, async (req, res) => {
  * Authentication Middleware:
  * Supports httpOnly Cookie, Bearer JWT Token, OR x-api-key Header
  */
-export async function authenticateUser(req, res, next) {
+export async function authenticateUser(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     // 1. Check httpOnly cookie
-    const cookieToken = req.cookies?.[COOKIE_NAME];
+    const cookieToken = req.cookies?.[COOKIE_NAME] as string | undefined;
     if (cookieToken) {
       const decoded = verifyToken(cookieToken);
       if (decoded && decoded.userId) {
@@ -207,7 +218,8 @@ export async function authenticateUser(req, res, next) {
     }
 
     // 3. Check x-api-key header (for CI/CD pipelines and SDK)
-    const apiKey = req.headers["x-api-key"];
+    const rawApiKey = req.headers["x-api-key"];
+    const apiKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
     if (apiKey) {
       let user = await getUserByApiKey(apiKey);
       if (!user && process.env.NODE_ENV !== "production") {
@@ -224,7 +236,6 @@ export async function authenticateUser(req, res, next) {
       }
     }
 
-    // If none matches:
     res.status(401).json({
       error: "Unauthorized: Please log in or provide authentication credentials.",
     });

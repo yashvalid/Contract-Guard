@@ -41,15 +41,34 @@ import {
   Trash2,
   Bell,
 } from "lucide-react";
-import FeatureChecklist from "./FeatureChecklist.jsx";
+import type { LucideIcon } from "lucide-react";
+import FeatureChecklist from "./FeatureChecklist.tsx";
+import type {
+  CheckItem,
+  ConsumerUsageItem,
+  ContractItem,
+  DashboardUser,
+  FieldType,
+  GitHubRepoItem,
+  GitHubStatus,
+  InteractionType,
+  SchemaField,
+  ServiceItem,
+  ToastState,
+  ToastType,
+} from "./types.ts";
 
-const INTERACTION_LABELS = {
+const INTERACTION_LABELS: Record<string, string> = {
   http_response: "Response",
   http_request: "Request",
   event: "Event",
 };
 
-function BrandMark({ size = 32 }) {
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function BrandMark({ size = 32 }: { size?: number }) {
   return (
     <div
       className="flex shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-xs"
@@ -60,10 +79,20 @@ function BrandMark({ size = 32 }) {
   );
 }
 
-function Modal({ open, onClose, title, subtitle, icon: Icon, maxWidth = "max-w-lg", children }) {
+interface ModalProps {
+  open: boolean;
+  onClose?: () => void;
+  title: string;
+  subtitle?: string;
+  icon?: LucideIcon;
+  maxWidth?: string;
+  children: React.ReactNode;
+}
+
+function Modal({ open, onClose, title, subtitle, icon: Icon, maxWidth = "max-w-lg", children }: ModalProps) {
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && onClose) onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -109,7 +138,7 @@ function Modal({ open, onClose, title, subtitle, icon: Icon, maxWidth = "max-w-l
   );
 }
 
-function Toast({ toast, onDismiss }) {
+function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void }) {
   if (!toast.visible) return null;
 
   const styles =
@@ -151,7 +180,7 @@ function Toast({ toast, onDismiss }) {
   );
 }
 
-function inferFieldNode(name, value) {
+function inferFieldNode(name: string, value: unknown): SchemaField {
   if (value === null) return { name, type: "null", required: true, nullable: true };
   if (Array.isArray(value)) {
     const first = value.find((v) => v !== undefined);
@@ -164,26 +193,37 @@ function inferFieldNode(name, value) {
   }
   const t = typeof value;
   if (t === "object") {
-    const children = Object.entries(value)
+    const children = Object.entries(value as Record<string, unknown>)
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) => inferFieldNode(k, v));
     return { name, type: "object", required: true, ...(children.length ? { children } : {}) };
   }
   return {
     name,
-    type: ["string", "number", "boolean"].includes(t) ? t : "string",
+    type: (["string", "number", "boolean"].includes(t) ? t : "string") as FieldType,
     required: true,
   };
 }
 
-function inferSchemaFieldsFromSample(payload) {
+function inferSchemaFieldsFromSample(payload: unknown): SchemaField[] {
   const target = Array.isArray(payload)
     ? payload.find((el) => el && typeof el === "object" && !Array.isArray(el))
     : payload;
   if (!target || typeof target !== "object" || Array.isArray(target)) return [];
-  return Object.entries(target)
+  return Object.entries(target as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => inferFieldNode(k, v));
+}
+
+interface SchemaFieldsEditorProps {
+  mode: string;
+  setMode: (mode: string) => void;
+  fields: SchemaField[];
+  setFields: React.Dispatch<React.SetStateAction<SchemaField[]>>;
+  jsonText: string;
+  setJsonText: (text: string) => void;
+  label: string;
+  addLabel: string;
 }
 
 function SchemaFieldsEditor({
@@ -195,21 +235,21 @@ function SchemaFieldsEditor({
   setJsonText,
   label,
   addLabel,
-}) {
+}: SchemaFieldsEditorProps) {
   const [sampleInput, setSampleInput] = useState(
     '{\n  "id": "usr_123",\n  "email": "alex@company.com",\n  "plan": "pro",\n  "active": true\n}'
   );
   const [inferError, setInferError] = useState("");
 
   const addRow = () => setFields((prev) => [...prev, { name: "", type: "string", required: true }]);
-  const updateRow = (idx, key, val) =>
+  const updateRow = <K extends keyof SchemaField>(idx: number, key: K, val: SchemaField[K]) =>
     setFields((prev) => prev.map((item, i) => (i === idx ? { ...item, [key]: val } : item)));
-  const removeRow = (idx) => setFields((prev) => prev.filter((_, i) => i !== idx));
+  const removeRow = (idx: number) => setFields((prev) => prev.filter((_, i) => i !== idx));
 
   const handleInfer = () => {
     setInferError("");
     try {
-      const parsed = JSON.parse(sampleInput);
+      const parsed: unknown = JSON.parse(sampleInput);
       const inferred = inferSchemaFieldsFromSample(parsed);
       if (inferred.length === 0) {
         setInferError("Paste a JSON object (or array of objects) with at least one field.");
@@ -220,7 +260,7 @@ function SchemaFieldsEditor({
       setJsonText(JSON.stringify(inferred, null, 2));
       setMode(hasNested ? "json" : "builder");
     } catch (err) {
-      setInferError(`Invalid JSON: ${err.message}`);
+      setInferError(`Invalid JSON: ${errorMessage(err)}`);
     }
   };
 
@@ -301,7 +341,7 @@ function SchemaFieldsEditor({
               />
               <select
                 value={field.type}
-                onChange={(e) => updateRow(idx, "type", e.target.value)}
+                onChange={(e) => updateRow(idx, "type", e.target.value as FieldType)}
                 className="cg-input w-28 shrink-0 font-mono text-xs"
               >
                 <option value="string">string</option>
@@ -352,9 +392,9 @@ function SchemaFieldsEditor({
 
 export default function App() {
   // Authentication State (HttpOnly Cookie + User profile)
-  const [currentUser, setCurrentUser] = useState(null);
+  const [currentUser, setCurrentUser] = useState<DashboardUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [authMode, setAuthMode] = useState("login"); // "login" | "register"
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -366,17 +406,17 @@ export default function App() {
 
   // Navigation & Data States
   const [activeTab, setActiveTab] = useState("services");
-  const [services, setServices] = useState([]);
+  const [services, setServices] = useState<ServiceItem[]>([]);
   const [serviceSearch, setServiceSearch] = useState("");
-  const [checks, setChecks] = useState([]);
+  const [checks, setChecks] = useState<CheckItem[]>([]);
   const [selectedService, setSelectedService] = useState("");
-  const [contracts, setContracts] = useState([]);
-  const [serviceConsumers, setServiceConsumers] = useState([]);
+  const [contracts, setContracts] = useState<ContractItem[]>([]);
+  const [serviceConsumers, setServiceConsumers] = useState<ConsumerUsageItem[]>([]);
   const [selectedContractIndex, setSelectedContractIndex] = useState(0);
   const [compareContractIndex, setCompareContractIndex] = useState(1);
-  const [schemaViewMode, setSchemaViewMode] = useState("table"); // "table" | "compare" | "json"
+  const [schemaViewMode, setSchemaViewMode] = useState<"table" | "compare" | "json">("table");
   const [isLiveConnected, setIsLiveConnected] = useState(false);
-  const [expandedCheckId, setExpandedCheckId] = useState(null);
+  const [expandedCheckId, setExpandedCheckId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkServiceFilter, setCheckServiceFilter] = useState("");
 
@@ -389,30 +429,30 @@ export default function App() {
   const [showChecklist, setShowChecklist] = useState(false);
 
   // GitHub OAuth & Repo Import States
-  const [githubStatus, setGithubStatus] = useState({
+  const [githubStatus, setGithubStatus] = useState<GitHubStatus>({
     configured: false,
     connected: false,
     username: null,
   });
-  const [githubRepos, setGithubRepos] = useState([]);
+  const [githubRepos, setGithubRepos] = useState<GitHubRepoItem[]>([]);
   const [githubReposLoading, setGithubReposLoading] = useState(false);
   const [githubRepoSearch, setGithubRepoSearch] = useState("");
   const [githubSpecPath, setGithubSpecPath] = useState("");
-  const [scanningRepoId, setScanningRepoId] = useState(null);
+  const [scanningRepoId, setScanningRepoId] = useState<number | null>(null);
 
   // Workspace Alert & TTL Settings
   const [settingsWebhookUrl, setSettingsWebhookUrl] = useState("");
   const [settingsTtlDays, setSettingsTtlDays] = useState(30);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [checklistProgress, setChecklistProgress] = useState({});
+  const [checklistProgress, setChecklistProgress] = useState<Record<string, boolean>>({});
   const [checklistCompleted, setChecklistCompleted] = useState(false);
   const [tourActive, setTourActive] = useState(false);
   const [tourStepIndex, setTourStepIndex] = useState(0);
 
   // Toast Notification State
-  const [toast, setToast] = useState({ visible: false, message: "", type: "info" });
+  const [toast, setToast] = useState<ToastState>({ visible: false, message: "", type: "info" });
 
-  const showToast = (message, type = "success") => {
+  const showToast = (message: string, type: ToastType = "success") => {
     setToast({ visible: true, message, type });
     setTimeout(() => {
       setToast((prev) => (prev.message === message ? { visible: false, message: "", type: "info" } : prev));
@@ -426,10 +466,10 @@ export default function App() {
   // Form States - Publish Contract
   const [pubService, setPubService] = useState("");
   const [pubEndpoint, setPubEndpoint] = useState("/users/:id");
-  const [pubType, setPubType] = useState("http_response");
+  const [pubType, setPubType] = useState<InteractionType>("http_response");
   const [pubVersion, setPubVersion] = useState("1.0.0");
   const [pubFieldsMode, setPubFieldsMode] = useState("builder");
-  const [pubFields, setPubFields] = useState([
+  const [pubFields, setPubFields] = useState<SchemaField[]>([
     { name: "id", type: "string", required: true },
     { name: "email", type: "string", required: true },
     { name: "role", type: "string", required: false },
@@ -449,17 +489,17 @@ export default function App() {
   const [conConsumer, setConConsumer] = useState("");
   const [conProducer, setConProducer] = useState("");
   const [conEndpoint, setConEndpoint] = useState("/users/:id");
-  const [conType, setConType] = useState("http_response");
+  const [conType, setConType] = useState<InteractionType>("http_response");
   const [conFieldsUsed, setConFieldsUsed] = useState("id, email");
 
   // Form States - Run CI Check
   const [chkService, setChkService] = useState("");
   const [chkEndpoint, setChkEndpoint] = useState("/users/:id");
-  const [chkType, setChkType] = useState("http_response");
+  const [chkType, setChkType] = useState<InteractionType>("http_response");
   const [chkVersion, setChkVersion] = useState("1.1.0");
   const [chkTriggeredBy, setChkTriggeredBy] = useState("PR #102 (feature/user-v2)");
   const [chkFieldsMode, setChkFieldsMode] = useState("builder");
-  const [chkFields, setChkFields] = useState([
+  const [chkFields, setChkFields] = useState<SchemaField[]>([
     { name: "id", type: "string", required: true },
     { name: "email", type: "string", required: true },
   ]);
@@ -475,10 +515,10 @@ export default function App() {
   );
 
   // Authenticated API Fetch Helper
-  async function apiFetch(url, options = {}) {
-    const headers = {
+  async function apiFetch(url: string, options: RequestInit = {}) {
+    const headers: Record<string, string> = {
       ...(currentUser?.apiKey ? { "x-api-key": currentUser.apiKey } : {}),
-      ...(options.headers || {}),
+      ...((options.headers as Record<string, string> | undefined) || {}),
     };
     const res = await fetch(url, {
       ...options,
@@ -494,7 +534,7 @@ export default function App() {
   }
 
   // Authentication Handlers
-  async function handleLogin(emailToUse, passwordToUse) {
+  async function handleLogin(emailToUse?: string, passwordToUse?: string) {
     const email = emailToUse || authEmail;
     const password = passwordToUse || authPassword;
     if (!email || !password) {
@@ -524,13 +564,13 @@ export default function App() {
         setAuthError(data.error || "Failed to sign in.");
       }
     } catch (err) {
-      setAuthError(`Connection error: ${err.message}`);
+      setAuthError(`Connection error: ${errorMessage(err)}`);
     } finally {
       setAuthLoading(false);
     }
   }
 
-  async function handleRegister(e) {
+  async function handleRegister(e?: React.FormEvent) {
     if (e) e.preventDefault();
     if (!authName.trim() || !authEmail.trim() || !authPassword) {
       setAuthError("Please fill in all registration fields.");
@@ -564,7 +604,7 @@ export default function App() {
         setAuthError(data.error || "Registration failed.");
       }
     } catch (err) {
-      setAuthError(`Connection error: ${err.message}`);
+      setAuthError(`Connection error: ${errorMessage(err)}`);
     } finally {
       setAuthLoading(false);
     }
@@ -603,13 +643,13 @@ export default function App() {
       const res = await apiFetch("/api/auth/regenerate-api-key", { method: "POST" });
       const data = await res.json();
       if (res.ok && data.apiKey) {
-        setCurrentUser((prev) => ({ ...prev, apiKey: data.apiKey }));
+        setCurrentUser((prev) => (prev ? { ...prev, apiKey: data.apiKey } : prev));
         showToast("API key regenerated.", "success");
       } else {
         showToast(`Failed to regenerate API key: ${data.error}`, "danger");
       }
     } catch (err) {
-      showToast(`Error: ${err.message}`, "danger");
+      showToast(`Error: ${errorMessage(err)}`, "danger");
     }
   }
 
@@ -635,7 +675,7 @@ export default function App() {
     }
   }
 
-  async function saveChecklistToDb(items, completed) {
+  async function saveChecklistToDb(items: Record<string, boolean>, completed: boolean) {
     if (!currentUser) return;
     try {
       const res = await apiFetch("/api/auth/checklist", {
@@ -782,13 +822,13 @@ export default function App() {
         showToast(err.error || "Could not load GitHub repositories.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     } finally {
       setGithubReposLoading(false);
     }
   }
 
-  async function handleScanGitHubRepo(repo, mode = "publish") {
+  async function handleScanGitHubRepo(repo: GitHubRepoItem, mode = "publish") {
     setScanningRepoId(repo.id);
     try {
       const res = await apiFetch("/api/github/repos/scan", {
@@ -804,7 +844,9 @@ export default function App() {
       });
       const data = await res.json();
       if (res.ok) {
-        const hasFail = Array.isArray(data.checks) && data.checks.some((c) => c.verdict === "fail");
+        const hasFail =
+          Array.isArray(data.checks) &&
+          data.checks.some((c: { verdict?: string }) => c.verdict === "fail");
         showToast(data.message || `Imported ${repo.name}.`, hasFail ? "warning" : "success");
         setShowGitHubModal(false);
         fetchData();
@@ -812,7 +854,7 @@ export default function App() {
         showToast(data.error || "Failed to scan repository.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     } finally {
       setScanningRepoId(null);
     }
@@ -827,7 +869,7 @@ export default function App() {
         showToast("GitHub disconnected.", "info");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
@@ -866,7 +908,7 @@ export default function App() {
     }
   }, [checkServiceFilter, currentUser]);
 
-  async function handleSaveSettings(e) {
+  async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
     try {
@@ -886,13 +928,13 @@ export default function App() {
         showToast(data.error || "Failed to save settings.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     } finally {
       setSavingSettings(false);
     }
   }
 
-  async function handleDeleteConsumerUsage(usageId) {
+  async function handleDeleteConsumerUsage(usageId: string) {
     try {
       const res = await apiFetch(`/api/consumers/${usageId}`, { method: "DELETE" });
       if (res.ok) {
@@ -904,7 +946,7 @@ export default function App() {
         showToast(data.error || "Failed to remove consumer.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
@@ -936,7 +978,7 @@ export default function App() {
   }, [selectedService, isLiveConnected, currentUser]);
 
   // Handlers for API submissions
-  async function handleRegisterService(e) {
+  async function handleRegisterService(e: React.FormEvent) {
     e.preventDefault();
     if (!regName.trim()) return;
     try {
@@ -956,11 +998,11 @@ export default function App() {
         showToast(data.error || "Failed to register service.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
-  async function handlePublishContract(e) {
+  async function handlePublishContract(e: React.FormEvent) {
     e.preventDefault();
     const serviceName = pubService || selectedService || (services[0] && services[0].name);
     if (!serviceName || !pubEndpoint.trim() || !pubVersion.trim()) {
@@ -968,11 +1010,11 @@ export default function App() {
       return;
     }
 
-    let parsedFields = [];
+    let parsedFields: SchemaField[] = [];
     try {
       parsedFields = pubFieldsMode === "builder" ? pubFields : JSON.parse(pubJsonText);
     } catch (err) {
-      showToast(`Invalid Fields JSON: ${err.message}`, "danger");
+      showToast(`Invalid Fields JSON: ${errorMessage(err)}`, "danger");
       return;
     }
 
@@ -998,11 +1040,11 @@ export default function App() {
         showToast(data.error || "Failed to publish contract.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
-  async function handleReportConsumerUsage(e) {
+  async function handleReportConsumerUsage(e: React.FormEvent) {
     e.preventDefault();
     const producer = conProducer || selectedService || (services[0] && services[0].name);
     if (!conConsumer.trim() || !producer || !conEndpoint.trim()) {
@@ -1040,11 +1082,11 @@ export default function App() {
         showToast(data.error || "Failed to report consumer usage.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
-  async function handleRunCheck(e) {
+  async function handleRunCheck(e: React.FormEvent) {
     e.preventDefault();
     const serviceName = chkService || selectedService || (services[0] && services[0].name);
     if (!serviceName || !chkEndpoint.trim() || !chkVersion.trim()) {
@@ -1052,11 +1094,11 @@ export default function App() {
       return;
     }
 
-    let parsedFields = [];
+    let parsedFields: SchemaField[] = [];
     try {
       parsedFields = chkFieldsMode === "builder" ? chkFields : JSON.parse(chkJsonText);
     } catch (err) {
-      showToast(`Invalid Check Schema JSON: ${err.message}`, "danger");
+      showToast(`Invalid Check Schema JSON: ${errorMessage(err)}`, "danger");
       return;
     }
 
@@ -1087,7 +1129,7 @@ export default function App() {
         showToast(diffResult.error || "Failed to execute CI check.", "danger");
       }
     } catch (err) {
-      showToast(`Network error: ${err.message}`, "danger");
+      showToast(`Network error: ${errorMessage(err)}`, "danger");
     }
   }
 
@@ -1132,7 +1174,7 @@ export default function App() {
     if (!base || !next || base.id === next.id) return [];
     const oldFields = new Map((base.schema?.fields || []).map((f) => [f.name, f]));
     const newFields = new Map((next.schema?.fields || []).map((f) => [f.name, f]));
-    const diffs = [];
+    const diffs: { name: string; kind: "added" | "removed" | "changed"; detail: string }[] = [];
 
     for (const [name, oldF] of oldFields.entries()) {
       const newF = newFields.get(name);
@@ -2009,7 +2051,7 @@ export default function App() {
                               v{contract.version}
                             </span>
                             <span className="font-mono text-[11px] text-slate-400">
-                              {new Date(contract.created_at).toLocaleDateString()}
+                              {contract.created_at ? new Date(contract.created_at).toLocaleDateString() : ""}
                             </span>
                           </div>
                           <span className="truncate font-mono text-xs text-slate-500">
@@ -2033,7 +2075,7 @@ export default function App() {
                           {selectedContract?.endpoint}
                         </code>
                         <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
-                          {INTERACTION_LABELS[selectedContract?.schema?.interactionType] || "Response"}
+                          {INTERACTION_LABELS[selectedContract?.schema?.interactionType || ""] || "Response"}
                         </span>
                       </div>
                     </div>
@@ -2416,7 +2458,7 @@ export default function App() {
                                 </div>
                               </td>
                               <td className="hidden px-4 py-3 font-mono text-xs text-slate-500 sm:table-cell">
-                                {new Date(chk.created_at).toLocaleTimeString()}
+                                {chk.created_at ? new Date(chk.created_at).toLocaleTimeString() : ""}
                               </td>
                               <td className="px-4 py-3 text-right">
                                 <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600">
@@ -2474,7 +2516,7 @@ export default function App() {
                                                 </code>
                                               </div>
 
-                                              {change.affectedConsumers?.length > 0 && (
+                                              {change.affectedConsumers && change.affectedConsumers.length > 0 && (
                                                 <div className="flex flex-wrap items-center gap-1.5">
                                                   <span className="text-xs font-medium text-slate-500">
                                                     Affected:
@@ -2614,7 +2656,7 @@ export default function App() {
               <label className="cg-label">Interaction Type</label>
               <select
                 value={pubType}
-                onChange={(e) => setPubType(e.target.value)}
+                onChange={(e) => setPubType(e.target.value as InteractionType)}
                 className="cg-input"
               >
                 <option value="http_response">HTTP Response</option>
@@ -2704,7 +2746,7 @@ export default function App() {
               <label className="cg-label">Interaction Type</label>
               <select
                 value={conType}
-                onChange={(e) => setConType(e.target.value)}
+                onChange={(e) => setConType(e.target.value as InteractionType)}
                 className="cg-input"
               >
                 <option value="http_response">HTTP Response</option>
@@ -2925,7 +2967,7 @@ export default function App() {
                     min={1}
                     max={365}
                     value={settingsTtlDays}
-                    onChange={(e) => setSettingsTtlDays(e.target.value)}
+                    onChange={(e) => setSettingsTtlDays(Number(e.target.value) || 1)}
                     className="cg-input py-1.5 font-mono text-xs"
                   />
                 </div>

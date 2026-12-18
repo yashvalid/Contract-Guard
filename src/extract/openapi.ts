@@ -1,11 +1,65 @@
 import { load as loadYaml } from "js-yaml";
+import type { ContractSchema, FieldType, SchemaField } from "../types.js";
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+
+const VALID_FIELD_TYPES = new Set<string>([
+  "string",
+  "number",
+  "boolean",
+  "object",
+  "array",
+  "null",
+]);
+
+interface OpenApiSchemaNode {
+  $ref?: string;
+  type?: string | string[];
+  nullable?: boolean;
+  properties?: Record<string, OpenApiSchemaNode>;
+  required?: string[];
+  items?: OpenApiSchemaNode;
+  allOf?: OpenApiSchemaNode[];
+}
+
+interface OpenApiParameter {
+  in?: string;
+  schema?: OpenApiSchemaNode;
+}
+
+interface OpenApiResponse {
+  content?: Record<string, { schema?: OpenApiSchemaNode }>;
+  schema?: OpenApiSchemaNode;
+}
+
+interface OpenApiOperation {
+  requestBody?: {
+    content?: Record<string, { schema?: OpenApiSchemaNode }>;
+  };
+  parameters?: OpenApiParameter[];
+  responses?: Record<string, OpenApiResponse>;
+}
+
+export interface OpenApiDocument {
+  openapi?: string;
+  swagger?: string;
+  info?: {
+    title?: string;
+    version?: string;
+  };
+  paths?: Record<string, Record<string, OpenApiOperation>>;
+  [key: string]: unknown;
+}
+
+export interface ExtractOpenApiOptions {
+  service?: string;
+  version?: string;
+}
 
 /**
  * Parses a JSON or YAML OpenAPI / contracts document safely.
  */
-export function parseSpecText(text) {
+export function parseSpecText(text: string): unknown {
   if (typeof text !== "string" || !text.trim()) {
     throw new Error("Empty specification content");
   }
@@ -16,21 +70,24 @@ export function parseSpecText(text) {
   return parsed;
 }
 
-function resolveRef(doc, ref) {
+function resolveRef(doc: OpenApiDocument, ref: string): OpenApiSchemaNode | null {
   if (typeof ref !== "string" || !ref.startsWith("#/")) return null;
   const parts = ref.slice(2).split("/");
-  let current = doc;
+  let current: unknown = doc;
   for (const part of parts) {
     if (current && typeof current === "object" && part in current) {
-      current = current[part];
+      current = (current as Record<string, unknown>)[part];
     } else {
       return null;
     }
   }
-  return current;
+  return current as OpenApiSchemaNode;
 }
 
-function normalizeSchemaType(schema) {
+function normalizeSchemaType(schema: OpenApiSchemaNode): {
+  type: FieldType;
+  nullable: boolean;
+} {
   let type = schema.type;
   let nullable = Boolean(schema.nullable);
 
@@ -43,14 +100,20 @@ function normalizeSchemaType(schema) {
   if (!type && schema.items) type = "array";
   if (type === "integer") type = "number";
 
-  if (!["string", "number", "boolean", "object", "array", "null"].includes(type)) {
+  if (!type || !VALID_FIELD_TYPES.has(type)) {
     type = "string";
   }
 
-  return { type, nullable };
+  return { type: type as FieldType, nullable };
 }
 
-function convertSchemaNode(doc, rawNode, name, required, visited = new Set()) {
+function convertSchemaNode(
+  doc: OpenApiDocument,
+  rawNode: OpenApiSchemaNode | null | undefined,
+  name: string,
+  required: boolean,
+  visited: Set<string> = new Set()
+): SchemaField {
   if (!rawNode || typeof rawNode !== "object") {
     return { name, type: "string", required: Boolean(required) };
   }
@@ -71,8 +134,8 @@ function convertSchemaNode(doc, rawNode, name, required, visited = new Set()) {
 
   // Merge simple allOf schemas
   if (Array.isArray(node.allOf) && node.allOf.length > 0) {
-    const mergedProps = {};
-    const mergedRequired = new Set();
+    const mergedProps: Record<string, OpenApiSchemaNode> = {};
+    const mergedRequired = new Set<string>();
     for (const part of node.allOf) {
       const resolved = part.$ref ? resolveRef(doc, part.$ref) : part;
       if (resolved?.properties) Object.assign(mergedProps, resolved.properties);
@@ -89,7 +152,7 @@ function convertSchemaNode(doc, rawNode, name, required, visited = new Set()) {
   }
 
   const { type, nullable } = normalizeSchemaType(node);
-  const field = {
+  const field: SchemaField = {
     name,
     type,
     required: Boolean(required),
@@ -110,7 +173,10 @@ function convertSchemaNode(doc, rawNode, name, required, visited = new Set()) {
   return field;
 }
 
-function extractFieldsFromObjectSchema(doc, rawSchema) {
+function extractFieldsFromObjectSchema(
+  doc: OpenApiDocument,
+  rawSchema: OpenApiSchemaNode | null | undefined
+): SchemaField[] {
   if (!rawSchema || typeof rawSchema !== "object") return [];
   const root = convertSchemaNode(doc, rawSchema, "root", true);
   if (root.type === "object" && Array.isArray(root.children)) {
@@ -125,7 +191,10 @@ function extractFieldsFromObjectSchema(doc, rawSchema) {
 /**
  * Extracts ContractGuard contract definitions from an OpenAPI 3.x / Swagger 2.0 JSON document.
  */
-export function extractContractsFromOpenApi(doc, options = {}) {
+export function extractContractsFromOpenApi(
+  doc: OpenApiDocument,
+  options: ExtractOpenApiOptions = {}
+): ContractSchema[] {
   if (!doc || typeof doc !== "object" || !doc.paths) {
     throw new Error("Invalid OpenAPI/Swagger document: missing 'paths' object");
   }
@@ -139,7 +208,7 @@ export function extractContractsFromOpenApi(doc, options = {}) {
           .replace(/^-|-$/g, "")
       : "api-service");
   const version = options.version || doc.info?.version || "1.0.0";
-  const contracts = [];
+  const contracts: ContractSchema[] = [];
 
   for (const [routePath, pathItem] of Object.entries(doc.paths)) {
     if (!pathItem || typeof pathItem !== "object") continue;

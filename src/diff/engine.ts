@@ -1,14 +1,23 @@
 import { flattenSchema } from "./flatten.js";
+import type {
+  ConsumerUsage,
+  ContractSchema,
+  DiffChange,
+  DiffResult,
+} from "../types.js";
 
-export function normalizeFieldPath(fieldPath) {
+export function normalizeFieldPath(fieldPath: string): string {
   if (!fieldPath) return "";
   return fieldPath
     .replace(/\.items(?=\.|$)/g, ".*")
     .replace(/\.\d+(?=\.|$)/g, ".*");
 }
 
-export function getAffectedConsumers(path, consumers = []) {
-  const affected = new Set();
+export function getAffectedConsumers(
+  path: string,
+  consumers: ConsumerUsage[] = []
+): string[] {
+  const affected = new Set<string>();
   const normalizedPath = normalizeFieldPath(path);
 
   for (const consumer of consumers) {
@@ -37,8 +46,12 @@ export function getAffectedConsumers(path, consumers = []) {
   return Array.from(affected);
 }
 
-export function diffContracts(oldSchema, newSchema, consumers = []) {
-  const changes = [];
+export function diffContracts(
+  oldSchema: ContractSchema | null | undefined,
+  newSchema: ContractSchema,
+  consumers: ConsumerUsage[] = []
+): DiffResult {
+  const changes: DiffChange[] = [];
   const interactionType =
     newSchema.interactionType || oldSchema?.interactionType || "http_response";
   const isInboundRequest = interactionType === "http_request";

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import type { QueryResult } from "pg";
 import {
   generateApiKey,
   generateToken,
@@ -38,9 +39,9 @@ describe("Auth Service Unit Tests", () => {
 
     const decoded = verifyToken(token);
     expect(decoded).not.toBeNull();
-    expect(decoded.userId).toBe(mockUser.id);
-    expect(decoded.email).toBe(mockUser.email);
-    expect(decoded.name).toBe(mockUser.name);
+    expect(decoded!.userId).toBe(mockUser.id);
+    expect(decoded!.email).toBe(mockUser.email);
+    expect(decoded!.name).toBe(mockUser.name);
   });
 
   it("returns null when verifying an invalid token", () => {
@@ -50,12 +51,15 @@ describe("Auth Service Unit Tests", () => {
 
   it("updates and retrieves checklist progress per user", async () => {
     const demoUserId = "00000000-0000-0000-0000-000000000001";
-    let storedProgress = {};
+    let storedProgress: Record<string, boolean> = {};
     let storedCompleted = false;
 
-    vi.spyOn(pool, "query").mockImplementation(async (sql, params) => {
-      if (sql.includes("UPDATE users")) {
-        storedProgress = JSON.parse(params[0]);
+    vi.spyOn(pool, "query").mockImplementation((async (
+      sql: unknown,
+      params?: unknown[]
+    ) => {
+      if (typeof sql === "string" && sql.includes("UPDATE users") && params) {
+        storedProgress = JSON.parse(String(params[0])) as Record<string, boolean>;
         storedCompleted = Boolean(params[1]);
       }
       return {
@@ -70,19 +74,25 @@ describe("Auth Service Unit Tests", () => {
             created_at: new Date().toISOString(),
           },
         ],
-      };
-    });
+      } as unknown as QueryResult;
+    }) as typeof pool.query);
 
     const updated = await updateChecklistProgress(demoUserId, {
       items: { register_service: true, publish_contract: true },
       completed: false,
     });
-    expect(updated.checklistProgress).toEqual({ register_service: true, publish_contract: true });
+    expect(updated.checklistProgress).toEqual({
+      register_service: true,
+      publish_contract: true,
+    });
     expect(updated.checklistCompleted).toBe(false);
 
     const fetched = await getUserById(demoUserId);
-    expect(fetched.checklistProgress).toEqual({ register_service: true, publish_contract: true });
-    expect(fetched.checklistCompleted).toBe(false);
+    expect(fetched!.checklistProgress).toEqual({
+      register_service: true,
+      publish_contract: true,
+    });
+    expect(fetched!.checklistCompleted).toBe(false);
 
     const completedRes = await updateChecklistProgress(demoUserId, {
       items: { register_service: true, publish_contract: true },
@@ -99,7 +109,10 @@ describe("Auth Service Unit Tests", () => {
   });
 
   it("creates a new user account on first GitHub OAuth sign-up", async () => {
-    vi.spyOn(pool, "query")
+    const querySpy = vi.spyOn(pool, "query") as unknown as {
+      mockResolvedValueOnce: (v: unknown) => { mockResolvedValueOnce: (v: unknown) => void };
+    };
+    querySpy
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
         rows: [

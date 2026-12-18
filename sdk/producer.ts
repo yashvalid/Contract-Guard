@@ -1,7 +1,39 @@
+import type { NextFunction, Request, Response } from "express";
 import { inferFieldsFromSamples, normalizeRoutePath } from "../src/extract/infer.js";
+import type { ContractSchema, InteractionType } from "../src/types.js";
+
+export interface ProducerSdkOptions {
+  service?: string;
+  version?: string;
+  registryUrl?: string;
+  apiKey?: string;
+  mode?: "publish" | "check";
+  maxSamplesPerEndpoint?: number;
+  captureRequests?: boolean;
+  triggeredBy?: string;
+  flushIntervalMs?: number;
+}
+
+interface SampleBufferEntry {
+  endpoint: string;
+  interactionType: InteractionType;
+  samples: Record<string, unknown>[];
+}
 
 export class ContractGuardProducerSdk {
-  constructor(options = {}) {
+  service: string | undefined;
+  version: string;
+  registryUrl: string;
+  apiKey: string;
+  mode: "publish" | "check";
+  maxSamplesPerEndpoint: number;
+  captureRequests: boolean;
+  triggeredBy: string;
+  sampleBuffer: Map<string, SampleBufferEntry>;
+  timer: ReturnType<typeof setInterval> | null = null;
+  private _onBeforeExit: (() => Promise<void>) | null = null;
+
+  constructor(options: ProducerSdkOptions = {}) {
     this.service = options.service;
     this.version = options.version || "1.0.0";
     this.registryUrl = options.registryUrl || "http://localhost:4000";
@@ -14,7 +46,9 @@ export class ContractGuardProducerSdk {
 
     const flushInterval = options.flushIntervalMs ?? 30000;
     if (flushInterval > 0) {
-      this.timer = setInterval(() => this.flush(), flushInterval);
+      this.timer = setInterval(() => {
+        void this.flush();
+      }, flushInterval);
       if (this.timer.unref) this.timer.unref();
     }
 
@@ -27,11 +61,18 @@ export class ContractGuardProducerSdk {
   /**
    * Records a single observed JSON payload for an endpoint.
    */
-  recordSample(endpoint, interactionType, payload) {
+  recordSample(
+    endpoint: string,
+    interactionType: InteractionType,
+    payload: unknown
+  ): void {
     if (typeof payload !== "object" || payload === null) return;
     const sampleObj = Array.isArray(payload)
-      ? payload.find((el) => typeof el === "object" && el !== null && !Array.isArray(el))
-      : payload;
+      ? payload.find(
+          (el): el is Record<string, unknown> =>
+            typeof el === "object" && el !== null && !Array.isArray(el)
+        )
+      : (payload as Record<string, unknown>);
     if (!sampleObj || Array.isArray(sampleObj)) return;
 
     const key = `${interactionType}:${endpoint}`;
@@ -52,10 +93,14 @@ export class ContractGuardProducerSdk {
    */
   expressMiddleware() {
     const sdk = this;
-    return function contractGuardProducerMiddleware(req, res, next) {
+    return function contractGuardProducerMiddleware(
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): void {
       const originalJson = res.json.bind(res);
 
-      res.json = function patchedJson(body) {
+      res.json = function patchedJson(body: unknown) {
         try {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             const rawRoute = req.route?.path
@@ -87,13 +132,13 @@ export class ContractGuardProducerSdk {
   /**
    * Builds ContractGuard contract objects from all buffered payload samples.
    */
-  buildContracts() {
-    const contracts = [];
+  buildContracts(): ContractSchema[] {
+    const contracts: ContractSchema[] = [];
     for (const [, entry] of this.sampleBuffer.entries()) {
       const fields = inferFieldsFromSamples(entry.samples);
       if (fields.length === 0) continue;
       contracts.push({
-        service: this.service,
+        service: this.service || "",
         endpoint: entry.endpoint,
         interactionType: entry.interactionType,
         version: this.version,
@@ -107,11 +152,11 @@ export class ContractGuardProducerSdk {
    * Flushes inferred contracts to the ContractGuard registry (/contracts or /check).
    * Fails open if the registry is unreachable.
    */
-  async flush() {
+  async flush(): Promise<unknown[]> {
     const contracts = this.buildContracts();
     if (contracts.length === 0) return [];
 
-    const results = [];
+    const results: unknown[] = [];
     for (const contract of contracts) {
       try {
         const url =
@@ -143,16 +188,19 @@ export class ContractGuardProducerSdk {
         if (res.ok) {
           results.push(await res.json());
         } else {
-          console.warn(`[ContractGuard Producer SDK] Flush failed (HTTP ${res.status})`);
+          console.warn(
+            `[ContractGuard Producer SDK] Flush failed (HTTP ${res.status})`
+          );
         }
       } catch (err) {
-        console.warn(`[ContractGuard Producer SDK] Fail open:`, err.message);
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`[ContractGuard Producer SDK] Fail open:`, message);
       }
     }
     return results;
   }
 
-  destroy() {
+  destroy(): void {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;

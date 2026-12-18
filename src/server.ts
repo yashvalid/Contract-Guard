@@ -22,7 +22,7 @@ app.use(cookieParser());
 app.use(express.json());
 
 // Public health check
-app.get("/health", (req, res) => {
+app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "contract-guard-registry", timestamp: new Date() });
 });
 
@@ -38,14 +38,14 @@ app.use("/github", githubRouter);
 app.use("/", contractRouter);
 
 // Start server
-async function start() {
+async function start(): Promise<void> {
   await initDb();
   app.listen(PORT, () => {
     console.log(`🚀 ContractGuard Registry API running on http://localhost:${PORT}`);
   });
 }
 
-const isMain = process.argv[1] && process.argv[1].endsWith("server.js");
+const isMain = Boolean(process.argv[1]) && /server\.(ts|js)$/.test(process.argv[1]);
 if (isMain) {
   start();
 }

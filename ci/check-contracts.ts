@@ -1,11 +1,21 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import type { ContractSchema, DiffResult } from "../src/types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-async function runCiCheck() {
+interface CheckRunItem {
+  contract: ContractSchema;
+  diffResult: DiffResult;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+async function runCiCheck(): Promise<void> {
   const shouldPublish =
     process.argv.includes("--publish") || process.env.PUBLISH_ON_PASS === "true";
 
@@ -15,7 +25,8 @@ async function runCiCheck() {
 
   const registryUrl = process.env.REGISTRY_URL || "http://localhost:4000";
   const apiKey = process.env.API_KEY || "";
-  const contractsPath = process.env.CONTRACTS_FILE || path.join(__dirname, "../contracts.json");
+  const contractsPath =
+    process.env.CONTRACTS_FILE || path.join(__dirname, "../contracts.json");
 
   if (!apiKey) {
     console.error("API_KEY environment variable is required.");
@@ -27,18 +38,20 @@ async function runCiCheck() {
     process.exit(1);
   }
 
-  let contractsToTest = [];
+  let contractsToTest: ContractSchema[] = [];
   try {
-    const parsed = JSON.parse(fs.readFileSync(contractsPath, "utf-8"));
+    const parsed = JSON.parse(fs.readFileSync(contractsPath, "utf-8")) as
+      | ContractSchema
+      | ContractSchema[];
     contractsToTest = Array.isArray(parsed) ? parsed : [parsed];
   } catch (err) {
-    console.error(`Invalid JSON in contracts file: ${err.message}`);
+    console.error(`Invalid JSON in contracts file: ${errorMessage(err)}`);
     process.exit(1);
   }
 
   console.log(`Found ${contractsToTest.length} contract definition(s) to evaluate.`);
   let hasFailures = false;
-  const results = [];
+  const results: CheckRunItem[] = [];
 
   const triggeredBy = process.env.GITHUB_SHA
     ? `${process.env.GITHUB_REF_NAME || process.env.GITHUB_REF || "CI"} (${process.env.GITHUB_SHA.slice(0, 7)})`
@@ -69,12 +82,14 @@ async function runCiCheck() {
 
       if (!response.ok) {
         const errText = await response.text();
-        console.error(`Registry check request failed (HTTP ${response.status}): ${errText}`);
+        console.error(
+          `Registry check request failed (HTTP ${response.status}): ${errText}`
+        );
         hasFailures = true;
         continue;
       }
 
-      const diffResult = await response.json();
+      const diffResult = (await response.json()) as DiffResult;
       results.push({ contract, diffResult });
 
       if (diffResult.verdict === "fail") {
@@ -93,18 +108,20 @@ async function runCiCheck() {
             change.severity === "breaking"
               ? "BREAKING"
               : change.severity === "additive"
-              ? "ADDITIVE"
-              : "NON-BREAKING";
+                ? "ADDITIVE"
+                : "NON-BREAKING";
 
           console.log(`  [${badge}] ${change.path}`);
           console.log(`     Detail: ${change.detail}`);
           if (change.affectedConsumers && change.affectedConsumers.length > 0) {
-            console.log(`     Affected Consumers: ${change.affectedConsumers.join(", ")}`);
+            console.log(
+              `     Affected Consumers: ${change.affectedConsumers.join(", ")}`
+            );
           }
         }
       }
     } catch (err) {
-      console.error(`Failed to communicate with registry: ${err.message}`);
+      console.error(`Failed to communicate with registry: ${errorMessage(err)}`);
       hasFailures = true;
     }
   }
@@ -136,10 +153,14 @@ async function runCiCheck() {
 
       if (!res.ok) {
         const errText = await res.text();
-        console.error(`Failed to publish ${contract.service} ${contract.endpoint} (HTTP ${res.status}): ${errText}`);
+        console.error(
+          `Failed to publish ${contract.service} ${contract.endpoint} (HTTP ${res.status}): ${errText}`
+        );
         process.exit(1);
       }
-      console.log(`  Published ${contract.service} ${contract.endpoint} v${contract.version}`);
+      console.log(
+        `  Published ${contract.service} ${contract.endpoint} v${contract.version}`
+      );
     }
   }
 
@@ -147,7 +168,10 @@ async function runCiCheck() {
   process.exit(0);
 }
 
-async function postPullRequestComment(results, hasFailures) {
+async function postPullRequestComment(
+  results: CheckRunItem[],
+  hasFailures: boolean
+): Promise<void> {
   const token = process.env.GITHUB_TOKEN;
   const repo = process.env.GITHUB_REPOSITORY;
   const refMatch = (process.env.GITHUB_REF || "").match(/^refs\/pull\/(\d+)\//);
@@ -182,24 +206,27 @@ async function postPullRequestComment(results, hasFailures) {
   }
 
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${prNumber}/comments`, {
-      method: "POST",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "User-Agent": "ContractGuard-CI",
-      },
-      body: JSON.stringify({ body: lines.join("\n") }),
-    });
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/issues/${prNumber}/comments`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "User-Agent": "ContractGuard-CI",
+        },
+        body: JSON.stringify({ body: lines.join("\n") }),
+      }
+    );
     if (res.ok) {
       console.log(`Posted ContractGuard summary comment to PR #${prNumber}.`);
     } else {
       console.warn(`Could not post PR comment (HTTP ${res.status}).`);
     }
   } catch (err) {
-    console.warn(`Could not post PR comment: ${err.message}`);
+    console.warn(`Could not post PR comment: ${errorMessage(err)}`);
   }
 }
 
-runCiCheck();
+void runCiCheck();

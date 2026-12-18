@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { diffContracts } from "../src/diff/engine.js";
+import type { ConsumerUsage, ContractSchema } from "../src/types.js";
 
 describe("Diff Engine", () => {
-  const baseSchema = {
+  const baseSchema: ContractSchema = {
     service: "user-service",
     endpoint: "GET /users/:id",
     interactionType: "http_response",
@@ -24,7 +25,7 @@ describe("Diff Engine", () => {
   };
 
   it("fails when a removed field is read by a consumer", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -42,7 +43,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "order-service",
         producerService: "user-service",
@@ -62,7 +63,7 @@ describe("Diff Engine", () => {
   });
 
   it("passes when a removed field is NOT read by any consumer", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -80,7 +81,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "order-service",
         producerService: "user-service",
@@ -99,7 +100,7 @@ describe("Diff Engine", () => {
   });
 
   it("fails when a new required field is added to an http_request", () => {
-    const reqSchemaV1 = {
+    const reqSchemaV1: ContractSchema = {
       service: "payment-service",
       endpoint: "POST /payments",
       interactionType: "http_request",
@@ -107,7 +108,7 @@ describe("Diff Engine", () => {
       fields: [{ name: "transactionId", type: "string", required: true }],
     };
 
-    const reqSchemaV2 = {
+    const reqSchemaV2: ContractSchema = {
       service: "payment-service",
       endpoint: "POST /payments",
       interactionType: "http_request",
@@ -126,7 +127,7 @@ describe("Diff Engine", () => {
   });
 
   it("passes when a new required field is added to an emitted event (additive)", () => {
-    const eventSchemaV1 = {
+    const eventSchemaV1: ContractSchema = {
       service: "payment-service",
       endpoint: "event:payment.processed",
       interactionType: "event",
@@ -134,7 +135,7 @@ describe("Diff Engine", () => {
       fields: [{ name: "transactionId", type: "string", required: true }],
     };
 
-    const eventSchemaV2 = {
+    const eventSchemaV2: ContractSchema = {
       service: "payment-service",
       endpoint: "event:payment.processed",
       interactionType: "event",
@@ -151,7 +152,7 @@ describe("Diff Engine", () => {
   });
 
   it("passes when a new optional field is added", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -167,7 +168,7 @@ describe("Diff Engine", () => {
   });
 
   it("passes when a new required field is added to a response (additive)", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -183,7 +184,7 @@ describe("Diff Engine", () => {
   });
 
   it("fails when a nested object field is removed and consumer reads nested path", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -194,12 +195,12 @@ describe("Diff Engine", () => {
           name: "address",
           type: "object",
           required: true,
-          children: [{ name: "city", type: "string", required: true }], // zip removed!
+          children: [{ name: "city", type: "string", required: true }],
         },
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "shipping-service",
         producerService: "user-service",
@@ -218,13 +219,13 @@ describe("Diff Engine", () => {
   });
 
   it("passes when field type changes on a field with no active consumers", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
         { name: "id", type: "string", required: true },
         { name: "email", type: "string", required: true },
-        { name: "age", type: "string", required: false }, // number -> string
+        { name: "age", type: "string", required: false },
         {
           name: "address",
           type: "object",
@@ -237,7 +238,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "notification-service",
         producerService: "user-service",
@@ -255,7 +256,7 @@ describe("Diff Engine", () => {
   });
 
   it("fails when a response field read by a consumer becomes optional or nullable", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -266,7 +267,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "order-service",
         producerService: "user-service",
@@ -278,12 +279,15 @@ describe("Diff Engine", () => {
 
     const result = diffContracts(baseSchema, newSchema, consumers);
     expect(result.verdict).toBe("fail");
-    expect(result.changes.map((c) => c.kind)).toEqual(["required_removed", "nullable_added"]);
+    expect(result.changes.map((c) => c.kind)).toEqual([
+      "required_removed",
+      "nullable_added",
+    ]);
     expect(result.changes.every((c) => c.severity === "breaking")).toBe(true);
   });
 
   it("matches numeric array index paths from SDK against schema items", () => {
-    const ordersV1 = {
+    const ordersV1: ContractSchema = {
       service: "order-service",
       endpoint: "GET /orders",
       interactionType: "http_response",
@@ -306,7 +310,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const ordersV2 = {
+    const ordersV2: ContractSchema = {
       ...ordersV1,
       version: "2.0.0",
       fields: [
@@ -324,7 +328,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "billing-service",
         producerService: "order-service",
@@ -340,7 +344,7 @@ describe("Diff Engine", () => {
   });
 
   it("does not false-positive when consumer recorded parent traversal alongside a sibling leaf", () => {
-    const newSchema = {
+    const newSchema: ContractSchema = {
       ...baseSchema,
       version: "1.1.0",
       fields: [
@@ -356,7 +360,7 @@ describe("Diff Engine", () => {
       ],
     };
 
-    const consumers = [
+    const consumers: ConsumerUsage[] = [
       {
         consumerService: "profile-service",
         producerService: "user-service",

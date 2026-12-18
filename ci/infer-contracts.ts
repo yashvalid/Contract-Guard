@@ -2,20 +2,22 @@ import fs from "fs";
 import path from "path";
 import { inferFieldsFromPayload } from "../src/extract/infer.js";
 
-function readFlag(args, flag, fallback) {
+function readFlag(args: string[], flag: string, fallback: string): string;
+function readFlag(args: string[], flag: string, fallback: null): string | null;
+function readFlag(args: string[], flag: string, fallback: string | null): string | null {
   const idx = args.indexOf(flag);
   return idx !== -1 && args[idx + 1] ? args[idx + 1] : fallback;
 }
 
-async function readStdin() {
-  const chunks = [];
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
-    chunks.push(chunk);
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
   }
   return Buffer.concat(chunks).toString("utf-8");
 }
 
-async function main() {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const inputPath = readFlag(args, "--input", null);
   const outputPath = readFlag(args, "--out", null);
@@ -33,7 +35,7 @@ async function main() {
     process.exit(1);
   }
 
-  const payload = JSON.parse(rawText);
+  const payload: unknown = JSON.parse(rawText);
   const fields = inferFieldsFromPayload(payload);
 
   const contract = [
@@ -55,4 +57,4 @@ async function main() {
   }
 }
 
-main();
+void main();

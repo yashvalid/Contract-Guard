@@ -1,7 +1,63 @@
 import { pool } from "../db/index.js";
+import type {
+  ConsumerUsage,
+  ContractSchema,
+  DiffResult,
+  InteractionType,
+  SchemaField,
+} from "../types.js";
 
-export async function registerService(userId, name, repoUrl) {
-  const res = await pool.query(
+export interface ServiceRecord {
+  id: string;
+  user_id: string;
+  name: string;
+  repo_url: string | null;
+  created_at: Date | string;
+  contract_count?: number;
+  consumer_count?: number;
+}
+
+export interface ContractRecord {
+  id: string;
+  service_id: string;
+  service_name: string;
+  endpoint: string;
+  interaction_type: InteractionType;
+  version: string;
+  schema: ContractSchema;
+  created_at: Date | string;
+}
+
+export interface CheckRecord {
+  id: string;
+  service_id: string;
+  service_name: string;
+  endpoint: string;
+  from_version: string | null;
+  to_version: string;
+  verdict: "pass" | "fail";
+  diff_result: DiffResult;
+  triggered_by: string | null;
+  created_at: Date | string;
+}
+
+interface ConsumerUsageRow {
+  id: string;
+  consumer_service: string;
+  producer_service: string;
+  endpoint: string;
+  interaction_type: InteractionType;
+  fields_used: string[] | null;
+  field_timestamps: Record<string, string> | string | null;
+  last_reported_at: Date | string;
+}
+
+export async function registerService(
+  userId: string,
+  name: string,
+  repoUrl?: string
+): Promise<ServiceRecord> {
+  const res = await pool.query<ServiceRecord>(
     `INSERT INTO services (user_id, name, repo_url)
      VALUES ($1, $2, $3)
      ON CONFLICT (user_id, name) DO UPDATE SET repo_url = COALESCE(EXCLUDED.repo_url, services.repo_url)
@@ -11,9 +67,16 @@ export async function registerService(userId, name, repoUrl) {
   return res.rows[0];
 }
 
-export async function publishContract(userId, serviceName, endpoint, interactionType, version, fields) {
+export async function publishContract(
+  userId: string,
+  serviceName: string,
+  endpoint: string,
+  interactionType: InteractionType,
+  version: string,
+  fields: SchemaField[]
+): Promise<ContractRecord> {
   const service = await registerService(userId, serviceName);
-  const contractSchema = {
+  const contractSchema: ContractSchema = {
     service: serviceName,
     endpoint,
     interactionType,
@@ -21,7 +84,7 @@ export async function publishContract(userId, serviceName, endpoint, interaction
     fields,
   };
 
-  const res = await pool.query(
+  const res = await pool.query<ContractRecord>(
     `INSERT INTO contracts (service_id, endpoint, interaction_type, version, schema)
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (service_id, endpoint, interaction_type, version) DO UPDATE SET schema = EXCLUDED.schema
@@ -31,8 +94,13 @@ export async function publishContract(userId, serviceName, endpoint, interaction
   return { ...res.rows[0], service_name: serviceName };
 }
 
-export async function getLatestContract(userId, serviceName, endpoint, interactionType) {
-  const params = [userId, serviceName, endpoint];
+export async function getLatestContract(
+  userId: string,
+  serviceName: string,
+  endpoint: string,
+  interactionType?: InteractionType
+): Promise<ContractSchema | null> {
+  const params: unknown[] = [userId, serviceName, endpoint];
   let query = `SELECT c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
      WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3`;
@@ -44,22 +112,27 @@ export async function getLatestContract(userId, serviceName, endpoint, interacti
 
   query += ` ORDER BY c.created_at DESC LIMIT 1`;
 
-  const res = await pool.query(query, params);
+  const res = await pool.query<{ schema: ContractSchema | string }>(query, params);
   if (res.rows.length === 0) return null;
   return typeof res.rows[0].schema === "string"
-    ? JSON.parse(res.rows[0].schema)
+    ? (JSON.parse(res.rows[0].schema) as ContractSchema)
     : res.rows[0].schema;
 }
 
-export function pruneStaleFields(fieldsUsed = [], fieldTimestamps = {}, ttlDays = 30, nowMs = Date.now()) {
+export function pruneStaleFields(
+  fieldsUsed: string[] = [],
+  fieldTimestamps: Record<string, string> | string = {},
+  ttlDays = 30,
+  nowMs = Date.now()
+): { activeFields: string[]; activeTimestamps: Record<string, string> } {
   const cutoffMs = nowMs - ttlDays * 24 * 60 * 60 * 1000;
-  const timestamps =
+  const timestamps: Record<string, string> =
     typeof fieldTimestamps === "string"
-      ? JSON.parse(fieldTimestamps || "{}")
+      ? (JSON.parse(fieldTimestamps || "{}") as Record<string, string>)
       : fieldTimestamps || {};
 
-  const activeFields = [];
-  const activeTimestamps = {};
+  const activeFields: string[] = [];
+  const activeTimestamps: Record<string, string> = {};
 
   for (const field of fieldsUsed) {
     const ts = timestamps[field];
@@ -79,26 +152,29 @@ export function pruneStaleFields(fieldsUsed = [], fieldTimestamps = {}, ttlDays 
 }
 
 export async function reportConsumerUsage(
-  userId,
-  consumerService,
-  producerService,
-  endpoint,
-  interactionType,
-  fieldsUsed,
+  userId: string,
+  consumerService: string,
+  producerService: string,
+  endpoint: string,
+  interactionType: InteractionType,
+  fieldsUsed: string[],
   ttlDays = 30
-) {
+): Promise<Record<string, unknown>> {
   const consumer = await registerService(userId, consumerService);
   const producer = await registerService(userId, producerService);
   const nowIso = new Date().toISOString();
 
-  const existingRes = await pool.query(
+  const existingRes = await pool.query<{
+    fields_used: string[] | null;
+    field_timestamps: Record<string, string> | string | null;
+  }>(
     `SELECT fields_used, field_timestamps FROM consumer_usage
      WHERE consumer_service_id = $1 AND producer_service_id = $2
        AND endpoint = $3 AND interaction_type = $4`,
     [consumer.id, producer.id, endpoint, interactionType]
   );
 
-  const mergedMap = {};
+  const mergedMap: Record<string, string> = {};
   if (existingRes.rows.length > 0) {
     const row = existingRes.rows[0];
     const { activeFields, activeTimestamps } = pruneStaleFields(
@@ -117,7 +193,7 @@ export async function reportConsumerUsage(
 
   const mergedFields = Object.keys(mergedMap);
 
-  const res = await pool.query(
+  const res = await pool.query<Record<string, unknown>>(
     `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, fields_used, field_timestamps, last_reported_at)
      VALUES ($1, $2, $3, $4, $5, $6, now())
      ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type)
@@ -126,7 +202,14 @@ export async function reportConsumerUsage(
        field_timestamps = EXCLUDED.field_timestamps,
        last_reported_at = now()
      RETURNING *`,
-    [consumer.id, producer.id, endpoint, interactionType, mergedFields, JSON.stringify(mergedMap)]
+    [
+      consumer.id,
+      producer.id,
+      endpoint,
+      interactionType,
+      mergedFields,
+      JSON.stringify(mergedMap),
+    ]
   );
   return {
     ...res.rows[0],
@@ -135,8 +218,12 @@ export async function reportConsumerUsage(
   };
 }
 
-export async function getConsumerUsageForProducer(userId, producerService, ttlDays = 30) {
-  const res = await pool.query(
+export async function getConsumerUsageForProducer(
+  userId: string,
+  producerService: string,
+  ttlDays = 30
+): Promise<ConsumerUsage[]> {
+  const res = await pool.query<ConsumerUsageRow>(
     `SELECT u.id, c.name as consumer_service, p.name as producer_service,
             u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
      FROM consumer_usage u
@@ -147,7 +234,11 @@ export async function getConsumerUsageForProducer(userId, producerService, ttlDa
     [userId, producerService]
   );
   return res.rows.map((row) => {
-    const { activeFields } = pruneStaleFields(row.fields_used || [], row.field_timestamps || {}, ttlDays);
+    const { activeFields } = pruneStaleFields(
+      row.fields_used || [],
+      row.field_timestamps || {},
+      ttlDays
+    );
     return {
       id: row.id,
       consumerService: row.consumer_service,
@@ -160,8 +251,12 @@ export async function getConsumerUsageForProducer(userId, producerService, ttlDa
   });
 }
 
-export async function listConsumerUsage(userId, producerService, ttlDays = 30) {
-  const params = [userId];
+export async function listConsumerUsage(
+  userId: string,
+  producerService?: string,
+  ttlDays = 30
+): Promise<ConsumerUsage[]> {
+  const params: unknown[] = [userId];
   let query = `SELECT u.id, c.name as consumer_service, p.name as producer_service,
                       u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
                FROM consumer_usage u
@@ -174,9 +269,13 @@ export async function listConsumerUsage(userId, producerService, ttlDays = 30) {
   }
   query += ` ORDER BY u.last_reported_at DESC`;
 
-  const res = await pool.query(query, params);
+  const res = await pool.query<ConsumerUsageRow>(query, params);
   return res.rows.map((row) => {
-    const { activeFields } = pruneStaleFields(row.fields_used || [], row.field_timestamps || {}, ttlDays);
+    const { activeFields } = pruneStaleFields(
+      row.fields_used || [],
+      row.field_timestamps || {},
+      ttlDays
+    );
     return {
       id: row.id,
       consumerService: row.consumer_service,
@@ -189,8 +288,11 @@ export async function listConsumerUsage(userId, producerService, ttlDays = 30) {
   });
 }
 
-export async function deleteConsumerUsage(userId, usageId) {
-  const res = await pool.query(
+export async function deleteConsumerUsage(
+  userId: string,
+  usageId: string
+): Promise<boolean> {
+  const res = await pool.query<{ id: string }>(
     `DELETE FROM consumer_usage u
      USING services p
      WHERE u.id = $1 AND u.producer_service_id = p.id AND p.user_id = $2
@@ -200,20 +302,37 @@ export async function deleteConsumerUsage(userId, usageId) {
   return res.rows.length > 0;
 }
 
-export async function recordCheck(userId, serviceName, endpoint, fromVersion, toVersion, verdict, diffResult, triggeredBy) {
+export async function recordCheck(
+  userId: string,
+  serviceName: string,
+  endpoint: string,
+  fromVersion: string | null,
+  toVersion: string,
+  verdict: "pass" | "fail",
+  diffResult: DiffResult,
+  triggeredBy?: string
+): Promise<CheckRecord> {
   const service = await registerService(userId, serviceName);
 
-  const res = await pool.query(
+  const res = await pool.query<CheckRecord>(
     `INSERT INTO checks (service_id, endpoint, from_version, to_version, verdict, diff_result, triggered_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
-    [service.id, endpoint, fromVersion, toVersion, verdict, JSON.stringify(diffResult), triggeredBy || null]
+    [
+      service.id,
+      endpoint,
+      fromVersion,
+      toVersion,
+      verdict,
+      JSON.stringify(diffResult),
+      triggeredBy || null,
+    ]
   );
   return { ...res.rows[0], service_name: serviceName };
 }
 
-export async function listServices(userId) {
-  const res = await pool.query(
+export async function listServices(userId: string): Promise<ServiceRecord[]> {
+  const res = await pool.query<ServiceRecord>(
     `SELECT s.*,
             (SELECT COUNT(*)::int FROM contracts c WHERE c.service_id = s.id) AS contract_count,
             (SELECT COUNT(*)::int FROM consumer_usage u WHERE u.producer_service_id = s.id) AS consumer_count
@@ -225,8 +344,11 @@ export async function listServices(userId) {
   return res.rows;
 }
 
-export async function getContractHistory(userId, serviceName) {
-  const res = await pool.query(
+export async function getContractHistory(
+  userId: string,
+  serviceName: string
+): Promise<ContractRecord[]> {
+  const res = await pool.query<Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }>(
     `SELECT c.*, s.name as service_name FROM contracts c
      JOIN services s ON c.service_id = s.id
      WHERE s.user_id = $1 AND s.name = $2
@@ -235,15 +357,22 @@ export async function getContractHistory(userId, serviceName) {
   );
   return res.rows.map((row) => ({
     ...row,
-    schema: typeof row.schema === "string" ? JSON.parse(row.schema) : row.schema,
+    schema:
+      typeof row.schema === "string"
+        ? (JSON.parse(row.schema) as ContractSchema)
+        : row.schema,
   }));
 }
 
-export async function getRecentChecks(userId, serviceName, endpoint) {
+export async function getRecentChecks(
+  userId: string,
+  serviceName?: string,
+  endpoint?: string
+): Promise<CheckRecord[]> {
   let query = `SELECT chk.*, s.name as service_name FROM checks chk
                JOIN services s ON chk.service_id = s.id
                WHERE s.user_id = $1`;
-  const params = [userId];
+  const params: unknown[] = [userId];
 
   if (serviceName) {
     params.push(serviceName);
@@ -256,18 +385,30 @@ export async function getRecentChecks(userId, serviceName, endpoint) {
 
   query += ` ORDER BY chk.created_at DESC LIMIT 50`;
 
-  const res = await pool.query(query, params);
+  const res = await pool.query<
+    Omit<CheckRecord, "diff_result"> & { diff_result: DiffResult | string }
+  >(query, params);
   return res.rows.map((row) => ({
     ...row,
-    diff_result: typeof row.diff_result === "string" ? JSON.parse(row.diff_result) : row.diff_result,
+    diff_result:
+      typeof row.diff_result === "string"
+        ? (JSON.parse(row.diff_result) as DiffResult)
+        : row.diff_result,
   }));
 }
 
-export async function getServiceGraph(userId) {
+export async function getServiceGraph(userId: string): Promise<{
+  nodes: { id: string; repoUrl: string | null }[];
+  edges: { source: string; target: string; endpoint: string }[];
+}> {
   const services = await listServices(userId);
   const nodes = services.map((s) => ({ id: s.name, repoUrl: s.repo_url }));
 
-  const edgesRes = await pool.query(
+  const edgesRes = await pool.query<{
+    source: string;
+    target: string;
+    endpoint: string;
+  }>(
     `SELECT c.name as source, p.name as target, u.endpoint
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
@@ -283,8 +424,14 @@ export async function getServiceGraph(userId) {
   return { nodes, edges };
 }
 
-export async function getConsumersMatrix(userId) {
-  const res = await pool.query(
+export async function getConsumersMatrix(
+  userId: string
+): Promise<Record<string, Record<string, string[]>>> {
+  const res = await pool.query<{
+    consumer: string;
+    producer: string;
+    endpoint: string;
+  }>(
     `SELECT c.name as consumer, p.name as producer, u.endpoint
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
@@ -292,7 +439,7 @@ export async function getConsumersMatrix(userId) {
      WHERE c.user_id = $1 AND p.user_id = $1`,
     [userId]
   );
-  const matrix = {};
+  const matrix: Record<string, Record<string, string[]>> = {};
   for (const row of res.rows) {
     if (!matrix[row.consumer]) matrix[row.consumer] = {};
     if (!matrix[row.consumer][row.producer]) matrix[row.consumer][row.producer] = [];

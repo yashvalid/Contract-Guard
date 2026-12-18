@@ -1,12 +1,12 @@
 import { diffContracts } from "../src/diff/engine.js";
+import type { ConsumerUsage, ContractSchema } from "../src/types.js";
 
-async function runDemo() {
+async function runDemo(): Promise<void> {
   console.log("==================================================");
   console.log("🛡️  CONTRACTGUARD - USAGE-AWARE DEMONSTRATION");
   console.log("==================================================\n");
 
-  // 1. Initial Schema (v1.0.0)
-  const schemaV100 = {
+  const schemaV100: ContractSchema = {
     service: "user-service",
     endpoint: "GET /users/:id",
     interactionType: "http_response",
@@ -28,8 +28,7 @@ async function runDemo() {
     ],
   };
 
-  // 2. Active Consumer Field Usage Data
-  const activeConsumers = [
+  const activeConsumers: ConsumerUsage[] = [
     {
       consumerService: "order-service",
       producerService: "user-service",
@@ -51,14 +50,11 @@ async function runDemo() {
   console.log("   • Consumer #1: order-service (reads: id, email)");
   console.log("   • Consumer #2: shipping-service (reads: id, address.zip)\n");
 
-  // -----------------------------------------------------------------
-  // SCENARIO A: Additive Change (Adding optional address.country field)
-  // -----------------------------------------------------------------
   console.log("--------------------------------------------------");
   console.log("TEST 1: Evaluating Proposed PR #42 (v1.0.0 ➔ v1.1.0)");
   console.log("Proposed change: Add 'address.country' field to response.");
 
-  const schemaV110 = {
+  const schemaV110: ContractSchema = {
     ...schemaV100,
     version: "1.1.0",
     fields: [
@@ -86,14 +82,11 @@ async function runDemo() {
     console.log(`  [${c.severity.toUpperCase()}] Path: ${c.path} - ${c.detail}`);
   });
 
-  // -----------------------------------------------------------------
-  // SCENARIO B: Breaking Change (Removing address.zip field read by shipping-service)
-  // -----------------------------------------------------------------
   console.log("\n--------------------------------------------------");
   console.log("TEST 2: Evaluating Proposed PR #88 (v1.1.0 ➔ v2.0.0-draft)");
   console.log("Proposed change: Remove 'address.zip' field from response.");
 
-  const schemaV200 = {
+  const schemaV200: ContractSchema = {
     ...schemaV110,
     version: "2.0.0-draft",
     fields: [
@@ -114,13 +107,17 @@ async function runDemo() {
   };
 
   const result2 = diffContracts(schemaV110, schemaV200, activeConsumers);
-  console.log(`Verdict: ${result2.verdict === "pass" ? "✅ PASS" : "🛑 FAIL (PR Blocked!)"}`);
+  console.log(
+    `Verdict: ${result2.verdict === "pass" ? "✅ PASS" : "🛑 FAIL (PR Blocked!)"}`
+  );
   console.log("Changes:");
   result2.changes.forEach((c) => {
     console.log(`  [${c.severity.toUpperCase()}] Path: ${c.path}`);
     console.log(`     Detail: ${c.detail}`);
     if (c.affectedConsumers.length > 0) {
-      console.log(`     🚨 Affected Consumer Services: ${c.affectedConsumers.join(", ")}`);
+      console.log(
+        `     🚨 Affected Consumer Services: ${c.affectedConsumers.join(", ")}`
+      );
     }
   });
 
@@ -128,4 +125,4 @@ async function runDemo() {
   console.log("✅ Demonstration finished cleanly.");
 }
 
-runDemo();
+void runDemo();
