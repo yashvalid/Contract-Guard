@@ -10,8 +10,40 @@ import {
   updateChecklistProgress,
   updateWorkspaceSettings,
 } from "../auth/service.js";
+import { assertSafeWebhookUrl } from "../security/webhook.js";
 
 export const authRouter = Router();
+
+function authRateLimit(maxRequests = 20, windowMs = 15 * 60 * 1000) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (process.env.NODE_ENV === "test") {
+      next();
+      return;
+    }
+    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    if (buckets.size > 5000) {
+      for (const [k, v] of buckets) {
+        if (now >= v.resetAt) buckets.delete(k);
+      }
+    }
+    const bucket = buckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    bucket.count += 1;
+    if (bucket.count > maxRequests) {
+      const retryAfterSec = Math.ceil((bucket.resetAt - now) / 1000);
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+      return;
+    }
+    next();
+  };
+}
 
 export const COOKIE_NAME = "token";
 export const COOKIE_OPTIONS: CookieOptions = {
@@ -38,7 +70,7 @@ function errorMessage(err: unknown): string {
 }
 
 // POST /auth/register
-authRouter.post("/register", async (req, res) => {
+authRouter.post("/register", authRateLimit(10, 15 * 60 * 1000), async (req, res) => {
   try {
     const parse = registerSchema.safeParse(req.body);
     if (!parse.success) {
@@ -54,7 +86,7 @@ authRouter.post("/register", async (req, res) => {
 });
 
 // POST /auth/login
-authRouter.post("/login", async (req, res) => {
+authRouter.post("/login", authRateLimit(20, 15 * 60 * 1000), async (req, res) => {
   try {
     const parse = loginSchema.safeParse(req.body);
     if (!parse.success) {
@@ -104,13 +136,9 @@ authRouter.put("/settings", authenticateUser, async (req, res) => {
     };
     if (alertWebhookUrl && typeof alertWebhookUrl === "string" && alertWebhookUrl.trim()) {
       try {
-        const parsed = new URL(alertWebhookUrl.trim());
-        if (!["http:", "https:"].includes(parsed.protocol)) {
-          res.status(400).json({ error: "Webhook URL must use http or https" });
-          return;
-        }
-      } catch {
-        res.status(400).json({ error: "Invalid webhook URL" });
+        await assertSafeWebhookUrl(alertWebhookUrl);
+      } catch (err) {
+        res.status(400).json({ error: errorMessage(err) });
         return;
       }
     }
