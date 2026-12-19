@@ -2,6 +2,7 @@ import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import dotenv from "dotenv";
 import type { DiffResult } from "../types.js";
+import { assertSafeWebhookUrl } from "../security/webhook.js";
 
 dotenv.config();
 
@@ -132,10 +133,12 @@ export async function processNotification(data: NotificationJobData): Promise<vo
 
   if (webhookUrl) {
     try {
-      const response = await fetch(webhookUrl, {
+      const safeUrl = await assertSafeWebhookUrl(webhookUrl);
+      const response = await fetch(safeUrl.toString(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
         throw new Error(`Webhook responded with HTTP ${response.status}`);

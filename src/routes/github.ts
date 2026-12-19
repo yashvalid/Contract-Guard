@@ -86,7 +86,13 @@ function getOAuthConfig() {
   const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
   const callbackUrl =
     process.env.GITHUB_CALLBACK_URL || "http://localhost:4000/auth/github/callback";
-  const stateSecret = process.env.JWT_SECRET || "contractguard_dev_jwt_secret";
+  const stateSecret =
+    process.env.JWT_SECRET ||
+    (process.env.NODE_ENV === "production"
+      ? (() => {
+          throw new Error("JWT_SECRET environment variable must be set in production");
+        })()
+      : "contractguard_dev_jwt_secret");
   return {
     clientId,
     clientSecret,
