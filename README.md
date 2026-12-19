@@ -1,355 +1,283 @@
-# 🛡️ ContractGuard
+# ContractGuard
 
-> **Usage-Aware Contract Testing & Schema Drift Detection Platform for Microservices**
+Usage-aware contract testing and schema-drift detection platform for microservices.
 
-ContractGuard is an automated, usage-aware contract testing system that prevents breaking changes across REST APIs and async event payloads in microservice architectures.
-
-Unlike traditional schema diff tools that flag *every* schema modification as breaking, ContractGuard records **real runtime field usage** from consumer services. It only blocks pull requests or deployments when a proposed schema change **actually breaks an active consumer service**.
+Instead of flagging every schema change as breaking, ContractGuard tracks which response and event fields downstream consumers actually read at runtime. Pull requests and deployments are only blocked when a proposed schema change breaks an active consumer.
 
 ---
 
-## 💡 Why ContractGuard?
+## Core Capabilities
 
-### The Problem
-In modern microservices architectures:
-- **Naive Schema Diffing** creates false positives: removing a field that no downstream consumer service uses blocks valid refactoring.
-- **Manual Contract Annotation** (e.g. Pact) requires extensive boilerplate, consumer maintenance overhead, and frequent drift from actual application code.
-- **Undetected Breaking Changes** silently break downstream production consumers when fields are renamed, removed, or type-casted.
-
-### The Solution: Usage-Aware Schema Diffing
-ContractGuard connects active consumer usage tracing with automated CI contract diffing:
-1. **Zero-Overhead Runtime SDK (`@contractguard/sdk`)**: Uses lightweight JavaScript proxies to capture property accesses (`fieldsUsed`) in HTTP clients and event consumers in real-time, buffer them, and asynchronously report usage to the registry.
-2. **Usage-Aware Diff Engine**: Diffs proposed schemas against recorded consumer usage. If a field is removed or its type is altered **and no consumer reads it**, the change **passes** (`verdict: "pass"`). If an active consumer reads the field, it **fails** (`verdict: "fail"`).
-3. **Automated CI/CD Gate**: Integrates into GitHub Actions workflows (`npm run ci:check`), preventing PR merges when breaking changes affect active consumer services.
-4. **Async Fan-Out Notifications**: Enqueues background jobs to BullMQ & Redis to instantly notify affected teams via Slack webhooks without slowing down CI check responses.
-5. **Real-Time Visual Dashboard**: React + Vite dashboard displaying service contracts, historical diffs, active consumers, and recent check evaluation results.
+- **Usage-Aware Diff Engine (`src/diff/engine.ts`)**: Compares proposed schemas against recorded consumer field usage (with configurable consumer TTL pruning). Removing or changing an unused field passes; breaking a field an active consumer reads fails.
+- **Runtime SDK (`sdk/`)**: Lightweight JavaScript `Proxy` trackers for HTTP consumers (`sdk/http.ts`), event workers (`sdk/events.ts`), and producer middleware (`sdk/producer.ts`) that batch and report `fieldsUsed` fail-open.
+- **Automated CI Gate (`ci/`)**: CLI scripts to extract OpenAPI specs (`npm run ci:extract`), infer schemas from sample payloads (`npm run ci:infer`), and gate PRs with optional PR comments (`npm run ci:check`).
+- **Multi-Tenant Registry & Auth**: Email/password and GitHub OAuth sign-in, `httpOnly` JWT cookies, per-user `cg_live_*` API keys, encrypted GitHub tokens (AES-256-GCM), and GitHub repo scanning for `contracts.json` / OpenAPI specs.
+- **Insights, Converters & What-If Simulator**: Unused-field detection (`/insights/unused-fields`), OpenAPI / JSON Schema import (`/contracts/import`), TypeScript & Zod codegen export, dependency graph export, and dry-run blast-radius simulation (`/simulate`).
+- **Async Alerts**: BullMQ + Redis notification worker delivering Slack and Discord webhooks with SSRF protection (falls back to inline delivery if Redis is offline).
+- **Dashboard (`dashboard/`)**: React + Vite + Tailwind UI for services, contract history, checks, consumer matrix, insights, and interactive dependency graph simulation.
 
 ---
 
-## 🏗️ Architecture & Component Flow
+## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Producer ["Producer Service (e.g., user-service)"]
-        P_PR["GitHub PR / CI Workflow"]
-        P_CI["ci/check-contracts.js"]
+    subgraph Producer ["Producer Service"]
+        P_PR["GitHub PR / CI"]
+        P_CI["ci/check-contracts.ts"]
     end
 
-    subgraph Consumer ["Consumer Services (e.g., order-service, shipping-service)"]
-        C_SDK["@contractguard/sdk Proxy"]
+    subgraph Consumer ["Consumer Services"]
+        C_SDK["sdk/ Proxy Tracker"]
     end
 
-    subgraph Core ["ContractGuard Core Platform"]
-        API["Registry API (Express + Zod)"]
+    subgraph Core ["ContractGuard Platform"]
+        API["Registry API (Express + TypeScript + Zod)"]
         DIFF["Diff Engine (diffContracts)"]
-        DB[(PostgreSQL Database)]
-        REDIS[(Redis Server)]
-        BULL["BullMQ Worker (notificationWorker.js)"]
+        DB[(PostgreSQL 16)]
+        REDIS[(Redis 7)]
+        BULL["BullMQ Worker (notificationWorker.ts)"]
     end
 
-    subgraph UI ["Monitoring & Notifications"]
+    subgraph UI ["UI & Alerts"]
         DASH["React Dashboard (Vite)"]
-        SLACK["Slack Webhook Alerts"]
+        HOOK["Slack / Discord Webhooks"]
     end
 
-    C_SDK -- "POST /consumers (fieldsUsed)" --> API
-    P_CI -- "POST /check (new version)" --> API
-    API -- "Lookup Schema & Usage" --> DB
-    API -- "Run Diff Engine" --> DIFF
-    DIFF -- "Verdict: PASS / FAIL" --> API
-    API -- "Record Result" --> DB
-    API -- "Enqueue Alert (if FAIL)" --> REDIS
-    REDIS -- "Process Job" --> BULL
-    BULL -- "Send Notification" --> SLACK
-    DASH -- "GET /services, /checks" --> API
+    C_SDK -- "POST /consumers (x-api-key)" --> API
+    P_CI -- "POST /check (x-api-key)" --> API
+    API -- "Schemas & usage" --> DB
+    API -- "Evaluate diff" --> DIFF
+    DIFF -- "pass / fail" --> API
+    API -- "Enqueue alert on fail" --> REDIS
+    REDIS --> BULL
+    BULL --> HOOK
+    DASH -- "/api/* (cookie auth)" --> API
 ```
 
 ---
 
-## 📊 Diff Engine Evaluation Matrix
+## Diff Engine Rules
 
-The core diffing logic (`src/diff/engine.js`) evaluates field changes according to the following decision matrix:
-
-| Schema Change | Interaction Type | Consumer Impact | Change Severity | Check Verdict |
+| Schema Change | Interaction Type | Consumer Impact | Severity | Verdict |
 | :--- | :--- | :--- | :--- | :---: |
-| **Field Removed** | `http_response`, `http_request`, `event` | $\ge 1$ Consumer reads path | `breaking` | 🛑 **FAIL** |
-| **Field Removed** | `http_response`, `http_request`, `event` | $0$ Consumers read path | `non_breaking` | ✅ **PASS** |
-| **Field Type Changed** | `http_response`, `http_request`, `event` | $\ge 1$ Consumer reads path | `breaking` | 🛑 **FAIL** |
-| **Field Type Changed** | `http_response`, `http_request`, `event` | $0$ Consumers read path | `non_breaking` | ✅ **PASS** |
-| **New Field Added** (`required: true`) | `http_request`, `event` | Existing callers affected | `breaking` | 🛑 **FAIL** |
-| **New Field Added** (`required: true`) | `http_response` | Server response field added | `additive` | ✅ **PASS** |
-| **New Field Added** (`required: false`) | Any | Optional field added | `additive` | ✅ **PASS** |
-| **Nullable Removed** | Any | $\ge 1$ Consumer reads path | `non_breaking` | ✅ **PASS** |
+| **Field Removed** | Any | ≥ 1 consumer reads path | `breaking` | **FAIL** |
+| **Field Removed** | Any | 0 consumers read path | `non_breaking` | **PASS** |
+| **Field Type Changed** | Any | ≥ 1 consumer reads path | `breaking` | **FAIL** |
+| **Field Type Changed** | Any | 0 consumers read path | `non_breaking` | **PASS** |
+| **New Required Field** | `http_request`, `event` | Existing callers affected | `breaking` | **FAIL** |
+| **New Required Field** | `http_response` | Response field added | `additive` | **PASS** |
+| **New Optional Field** | Any | Optional field added | `additive` | **PASS** |
+| **Nullable Removed** | Any | ≥ 1 consumer reads path | `non_breaking` | **PASS** |
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
-```
+```text
 contract-guard/
-├── api.md                      # Comprehensive REST API Reference
-├── contractguard-build-spec.md # System Design Specification
-├── contracts.json              # Sample contract definition file for local CI checks
-├── docker-compose.yml          # Local infrastructure (PostgreSQL 16 + Redis 7)
-├── package.json                # Project dependencies and script scripts
-│
+├── Dockerfile                  # Multi-stage production build (API + dashboard)
+├── docker-compose.yml          # Local PostgreSQL 16 + Redis 7
+├── package.json                # Backend, CI, worker, and build scripts
+├── contracts.json              # Sample contracts file for local CI checks
+├── api.md                      # Full REST API reference
 ├── ci/
-│   └── check-contracts.js      # Node CLI script executed by CI/CD workflows
-│
-├── dashboard/                  # React + Vite frontend dashboard
-│   ├── package.json
-│   ├── vite.config.js
+│   ├── check-contracts.ts      # CI contract verification & PR comment script
+│   ├── extract-contracts.ts    # OpenAPI -> contracts.json extractor
+│   └── infer-contracts.ts      # Sample JSON payload -> schema inference
+├── dashboard/                  # React 19 + Vite 6 + Tailwind v4 frontend
+│   ├── vite.config.ts          # Dev server on :3000 with /api proxy -> :4000
 │   └── src/
-│       ├── App.jsx             # Main Dashboard interface (Services, Diff Viewer, Checks)
-│       ├── main.jsx
-│       └── index.css           # Glassmorphism design system & styling
-│
-├── sdk/                        # Consumer Field-Usage SDK (@contractguard/sdk)
-│   ├── events.js               # Event consumer payload wrapper (BullMQ, RabbitMQ, etc.)
-│   ├── http.js                 # HTTP response proxy wrapper and reporter
-│   ├── proxy.js                # Recursive JavaScript Proxy usage tracker
-│   └── index.js                # Shared SDK exports
-│
+│       ├── App.tsx
+│       ├── InsightsTab.tsx
+│       ├── GraphSimulatorTab.tsx
+│       └── FeatureChecklist.tsx
+├── sdk/                        # Consumer & producer tracking SDK
+│   ├── http.ts                 # HTTP response Proxy tracker
+│   ├── events.ts               # Async event handler wrapper
+│   ├── producer.ts             # Express producer schema middleware
+│   ├── proxy.ts                # Recursive Proxy field tracker
+│   └── index.ts
 ├── scripts/
-│   └── demo-e2e.js             # End-to-End demonstration script
-│
-├── src/                        # Core Registry API & Engine
-│   ├── server.js               # Express application entry point
-│   ├── db/
-│   │   ├── index.js            # PostgreSQL pool & in-memory fallback handler
-│   │   └── schema.sql          # Relational database schema definition
-│   ├── diff/
-│   │   ├── engine.js           # Core usage-aware diffing logic
-│   │   └── flatten.js          # Dot-path recursive schema flattener
-│   ├── registry/
-│   │   └── service.js          # Persistence layer (PostgreSQL + Fallback Store)
-│   ├── routes/
-│   │   ├── auth.js             # API Key authentication middleware
-│   │   └── contracts.js        # Express endpoints (/services, /contracts, /check, etc.)
-│   └── workers/
-│       └── notificationWorker.js # BullMQ notification worker & Slack webhooks
-│
-└── test/
-    └── diff-engine.test.js     # Vitest unit tests for diff engine logic
+│   └── demo-e2e.ts             # End-to-end demo script
+├── src/
+│   ├── server.ts               # Express server (serves /api/*, /*, and dashboard/dist)
+│   ├── auth/service.ts         # JWT, bcrypt, API keys, AES-256-GCM token encryption
+│   ├── db/                     # PostgreSQL pool & schema.sql
+│   ├── diff/                   # engine.ts, flatten.ts, unused.ts
+│   ├── extract/                # openapi.ts, infer.ts
+│   ├── registry/service.ts     # PostgreSQL persistence & TTL pruning
+│   ├── routes/                 # auth.ts, contracts.ts, github.ts
+│   ├── schema/converters.ts    # OpenAPI/JSON Schema import & TS/Zod export
+│   ├── security/webhook.ts     # Webhook SSRF validation
+│   └── workers/notificationWorker.ts
+└── test/                       # Vitest unit test suites
 ```
 
 ---
 
-## ⚙️ Environment Variables
+## Environment Variables
 
-Copy `.env.example` to `.env` or set the following environment variables:
+Copy `.env.example` to `.env`:
 
-| Variable | Default Value | Description |
+| Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `4000` | Port for the Express Registry API server |
-| `API_KEY` | `cg_secret_key_123` | Shared secret key for authenticating write API calls |
-| `DATABASE_URL` | `postgres://contractguard:password@localhost:5432/contractguard` | PostgreSQL connection URI |
-| `REDIS_URL` | `redis://localhost:6379` | Redis connection URI for BullMQ queues |
-| `SLACK_WEBHOOK_URL` | *(Optional)* | Slack Webhook URL for alerting affected consumer teams |
+| `NODE_ENV` | `development` | Set to `production` for strict secret/CORS checks and secure cookies |
+| `PORT` | `4000` | HTTP port for the Registry API (and built dashboard in production) |
+| `JWT_SECRET` | *(required in prod)* | Secret used to sign session JWTs and GitHub OAuth state |
+| `ENCRYPTION_KEY` | *(falls back to `JWT_SECRET`)* | Key used to AES-256-GCM encrypt stored GitHub access tokens |
+| `DATABASE_URL` | `postgres://contractguard:password@localhost:5432/contractguard` | PostgreSQL connection string (required) |
+| `REDIS_URL` | `redis://localhost:6379` | Redis connection string for BullMQ (falls back to inline delivery if offline) |
+| `CORS_ORIGIN` | `http://localhost:3000` (dev) | Comma-separated allowlist of browser origins (required in production) |
+| `FRONTEND_URL` | `http://localhost:3000` | Frontend base URL used for GitHub OAuth redirects |
+| `SLACK_WEBHOOK_URL` | *(optional)* | Default Slack/Discord webhook URL when a user hasn't set one in workspace settings |
+| `GITHUB_CLIENT_ID` | *(optional)* | GitHub OAuth App client ID (enables GitHub login & repo scanning) |
+| `GITHUB_CLIENT_SECRET` | *(optional)* | GitHub OAuth App client secret |
+| `GITHUB_CALLBACK_URL` | `http://localhost:4000/auth/github/callback` | GitHub OAuth callback URL |
 
 ---
 
-## 🚀 Quickstart Guide
+## Local Development
 
 ### Prerequisites
-- **Node.js**: v20 or higher
-- **npm**: v10 or higher
-- **Docker & Docker Compose**: (Optional, for running local PostgreSQL & Redis)
+- Node.js 20+ and npm 10+
+- Docker & Docker Compose (for PostgreSQL 16 and Redis 7)
 
----
-
-### Step 1: Install Dependencies
-Install dependencies for both the core repository and dashboard:
-
+### 1. Install Dependencies
 ```bash
-# Install root workspace dependencies
 npm install
-
-# Install dashboard dependencies
-cd dashboard && npm install && cd ..
+npm --prefix dashboard install
 ```
 
----
-
-### Step 2: Start Infrastructure (Postgres + Redis)
-Spin up PostgreSQL and Redis using Docker Compose:
-
+### 2. Start PostgreSQL & Redis
 ```bash
 docker compose up -d
 ```
 
-> [!NOTE]
-> If PostgreSQL or Redis are not running, ContractGuard gracefully degrades to an **in-memory database fallback** and **direct console stub logging** so you can test the application without any infrastructure dependencies.
-
----
-
-### Step 3: Run the Server and Background Worker
-
-In separate terminal tabs:
-
+### 3. Start Dev Services
+In separate terminals:
 ```bash
-# Terminal 1: Start Registry Server in Development Mode
+# Registry API (http://localhost:4000)
 npm run dev
 
-# Terminal 2: Start BullMQ Async Notification Worker
+# BullMQ notification worker
 npm run worker
 
-# Terminal 3: Start Dashboard Frontend
-cd dashboard && npm run dev
+# Dashboard UI (http://localhost:3000, proxies /api -> :4000)
+npm --prefix dashboard run dev
 ```
-
-The services will be available at:
-- **Registry API**: `http://localhost:4000`
-- **Dashboard Web UI**: `http://localhost:5173`
 
 ---
 
-## 🧪 Testing & Demos
+## Production Deployment
 
-### 1. Run Unit Tests (Vitest)
-Executes unit tests covering all diff engine evaluation rules, nested dot-path resolution, type changes, array handling, and consumer matching:
+### Build & Run Locally
+```bash
+npm run build:all
+
+# Start Registry API + static dashboard on $PORT
+NODE_ENV=production npm run start:prod
+
+# Start background notification worker (separate process)
+NODE_ENV=production npm run worker:prod
+```
+
+### Docker
+```bash
+docker build -t contract-guard .
+
+docker run -p 4000:4000 \
+  -e NODE_ENV=production \
+  -e JWT_SECRET="<strong-random-secret>" \
+  -e ENCRYPTION_KEY="<strong-random-key>" \
+  -e DATABASE_URL="postgres://user:pass@host:5432/contractguard" \
+  -e REDIS_URL="redis://host:6379" \
+  -e CORS_ORIGIN="https://your-domain.com" \
+  -e FRONTEND_URL="https://your-domain.com" \
+  contract-guard
+```
+
+To run the notification worker from the same image, override the command to `npm run worker:prod`.
+
+---
+
+## Testing & CLI Commands
 
 ```bash
-# Run unit test suite once
+# Typecheck backend & dashboard
+npm run typecheck
+npm --prefix dashboard run typecheck
+
+# Run unit tests (Vitest)
 npm test
 
-# Run unit test suite in watch mode
-npm run test:watch
+# Run E2E demo against a running registry
+npx tsx scripts/demo-e2e.ts
+
+# Run local CI contract check
+REGISTRY_URL=http://localhost:4000 API_KEY=cg_live_... npm run ci:check
 ```
 
 ---
 
-### 2. Run Usage-Aware E2E Demo Script
-Demonstrates ContractGuard's core value proposition:
-1. Registers `user-service` with `GET /users/:id` endpoint.
-2. Registers consumer usages: `order-service` (reads `id`, `email`) and `shipping-service` (reads `id`, `address.zip`).
-3. **Scenario A (Additive Change)**: Adds `address.country` field $\rightarrow$ **PASSES**.
-4. **Scenario B (Breaking Change)**: Removes `address.zip` field $\rightarrow$ **FAILS & BLOCKS PR** because `shipping-service` reads it.
+## Consumer SDK Usage
 
-```bash
-node scripts/demo-e2e.js
-```
+Get your per-user API key (`cg_live_...`) from the dashboard after signing in.
 
----
+### HTTP Response Tracking (`sdk/http.ts`)
+```ts
+import { ContractGuardHttpSdk } from "./sdk/http.js";
 
-### 3. Run Local CI Schema Check
-Simulates a GitHub Actions CI check by reading `contracts.json` and checking it against the running registry:
-
-```bash
-npm run ci:check
-```
-
----
-
-## 📦 Consumer SDK Integration Guide
-
-ContractGuard provides lightweight SDK handlers for both HTTP services and event-driven microservices.
-
-### HTTP Response Tracking (`sdk/http.js`)
-
-Wrap response data in consumer services. Accessed properties are automatically recorded and flushed to ContractGuard periodically:
-
-```javascript
-import { ContractGuardHttpSdk } from "../sdk/http.js";
-
-const contractGuard = new ContractGuardHttpSdk({
+const guard = new ContractGuardHttpSdk({
   consumerService: "order-service",
   registryUrl: "http://localhost:4000",
-  apiKey: "cg_secret_key_123",
-  flushIntervalMs: 60000, // Flush usage every 60 seconds
+  apiKey: process.env.CONTRACTGUARD_API_KEY!,
+  flushIntervalMs: 60_000,
 });
 
-// Inside your HTTP client / API call:
-async function getUser(userId) {
-  const response = await fetch(`http://user-service/users/${userId}`);
-  const data = await response.json();
+async function getUser(userId: string) {
+  const res = await fetch(`http://user-service/users/${userId}`);
+  const data = await res.json();
+  const user = guard.trackResponse("user-service", "GET /users/:id", data);
 
-  // Wrap response in usage-tracking proxy
-  const user = contractGuard.trackResponse("user-service", "GET /users/:id", data);
-
-  // Application code accesses fields:
-  console.log(user.id);
-  console.log(user.email);
-  // 'id' and 'email' dot-paths are automatically tracked!
-
+  console.log(user.id, user.email); // tracked automatically
   return user;
 }
 ```
 
----
-
-### Async Event Tracking (`sdk/events.js`)
-
-Wrap message processor handlers in BullMQ or RabbitMQ workers:
-
-```javascript
-import { ContractGuardEventSdk } from "../sdk/events.js";
+### Event Consumer Tracking (`sdk/events.ts`)
+```ts
+import { ContractGuardEventSdk } from "./sdk/events.js";
 
 const eventGuard = new ContractGuardEventSdk({
   consumerService: "notification-service",
   registryUrl: "http://localhost:4000",
-  apiKey: "cg_secret_key_123",
+  apiKey: process.env.CONTRACTGUARD_API_KEY!,
 });
 
-// Wrap event processor function:
-const processOrderCreated = eventGuard.wrapEventProcessor(
+const handleOrderCreated = eventGuard.wrapEventProcessor(
   "order-service",
   "order.created",
-  async (eventPayload) => {
-    // Only accessed fields are recorded:
-    sendEmail(eventPayload.customer.email, eventPayload.orderId);
+  async (payload: { orderId: string; customer: { email: string } }) => {
+    sendEmail(payload.customer.email, payload.orderId);
   }
 );
 ```
 
-> [!TIP]
-> **Fail-Open Architecture:** The ContractGuard SDK never blocks or throws errors in client applications if the ContractGuard Registry API is unreachable. Network calls log a subtle warning and fail open cleanly.
+Both SDKs are fail-open: registry outages never throw or block application traffic.
 
 ---
 
-## 🛠️ GitHub Actions Integration
+## GitHub Actions
 
-To enforce usage-aware contract checks on Pull Requests, add `.github/workflows/contract-check.yml`:
-
-```yaml
-name: ContractGuard Schema Check
-
-on:
-  pull_request:
-    branches: [ main, master ]
-
-jobs:
-  check-contracts:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Start Registry Server
-        env:
-          PORT: 4000
-          API_KEY: ${{ secrets.CONTRACTGUARD_API_KEY }}
-        run: |
-          node src/server.js &
-          sleep 3
-
-      - name: Execute Contract Check
-        run: npm run ci:check
-```
+See [.github/workflows/contract-check.yml](./.github/workflows/contract-check.yml) for the full workflow. Set `CONTRACTGUARD_REGISTRY_URL` (repository variable) and `CONTRACTGUARD_API_KEY` (secret) to run checks against a hosted registry; if unset, the workflow spins up a local registry against GitHub Actions Postgres/Redis services.
 
 ---
 
-## 📖 API Documentation Reference
+## API Reference
 
-For comprehensive endpoint specifications, Zod schemas, request/response bodies, and cURL examples, see [api.md](file:///c:/Users/Lenovo/Desktop/contract-guard/api.md).
+See [api.md](./api.md) for endpoint payloads, auth options, and cURL examples.
 
----
+## License
 
-## 📜 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
+MIT
