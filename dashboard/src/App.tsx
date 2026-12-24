@@ -2839,6 +2839,8 @@ npm run ci:check`}
             apiFetch={apiFetch}
             services={services}
             showToast={showToast}
+            initialService={graphTarget.service}
+            initialEndpoint={graphTarget.endpoint}
           />
         )}
       </main>
