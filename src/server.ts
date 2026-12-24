@@ -90,6 +90,31 @@ const dashboardDist = dashboardDistCandidates.find((dir) =>
 );
 if (dashboardDist) {
   app.use(express.static(dashboardDist));
+  // Serve SPA index.html for browser navigations to dashboard deep links
+  app.get(
+    [
+      "/overview",
+      "/services",
+      "/services/:name",
+      "/contracts",
+      "/contracts/:name",
+      "/checks",
+      "/checks/:id",
+      "/insights",
+      "/graph",
+    ],
+    (req, res, next) => {
+      if (
+        !req.headers["x-api-key"] &&
+        !req.headers.authorization &&
+        req.accepts("html")
+      ) {
+        res.sendFile(path.join(dashboardDist, "index.html"));
+        return;
+      }
+      next();
+    }
+  );
 }
 
 // Authenticated Registry & GitHub API (mounted at both /api/* for dashboard and /* for SDK/CI)

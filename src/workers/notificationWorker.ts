@@ -18,6 +18,8 @@ export interface ConsumerAlertTarget {
 
 export interface NotificationJobData {
   diffResult: DiffResult;
+  checkId?: string;
+  dashboardUrl?: string;
   affectedConsumers: string[];
   consumerTargets?: ConsumerAlertTarget[];
   migrationSteps?: string[];
@@ -152,6 +154,17 @@ export function buildAlertPayload(
   const allBreaking = (diffResult.changes || []).filter((c) => c.severity === "breaking");
   const breakingChanges = selectChangesForRoute(allBreaking, route);
   const migrationSteps = data.migrationSteps || diffResult.migrationSteps || [];
+  const checkId = data.checkId || diffResult.checkId;
+  const baseDashboardUrl = (
+    data.dashboardUrl ||
+    process.env.DASHBOARD_URL ||
+    process.env.FRONTEND_URL ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .replace(/\/+$/, "");
+  const checkLink = checkId && baseDashboardUrl ? `${baseDashboardUrl}/checks/${checkId}` : "";
   const consumerSummary =
     route.consumers.map(formatConsumerTarget).join(", ") ||
     data.affectedConsumers.join(", ") ||
@@ -167,6 +180,7 @@ export function buildAlertPayload(
       `• **Endpoint:** \`${diffResult.endpoint}\` (\`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\`)`,
       `• **Triggered By:** ${triggeredBy || "CI Check"}`,
       `• **Affected Consumers:** ${consumerSummary}`,
+      ...(checkLink ? [`• **Inspect Diff:** ${checkLink}`] : []),
       ...breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`),
     ];
     if (migrationSteps.length > 0) {
@@ -225,6 +239,16 @@ export function buildAlertPayload(
         text: `*Suggested Migration (Expand & Contract):* \n${migrationSteps
           .map((s) => `• ${s}`)
           .join("\n")}`,
+      },
+    });
+  }
+
+  if (checkLink) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${checkLink}|Inspect diff in ContractGuard>`,
       },
     });
   }

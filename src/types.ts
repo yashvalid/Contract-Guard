@@ -64,6 +64,7 @@ export interface ServiceOwnership {
 }
 
 export interface DiffResult {
+  checkId?: string;
   service: string;
   endpoint: string;
   fromVersion: string;
