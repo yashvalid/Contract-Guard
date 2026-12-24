@@ -13,6 +13,8 @@ function isArrayIndex(prop: string): boolean {
   return /^\d+$/.test(prop);
 }
 
+const NODE_INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
+
 export class UsageTracker {
   recordedPaths: Set<string>;
 
@@ -37,6 +39,15 @@ export class UsageTracker {
 
     return new Proxy(target as object, {
       get(obj: Record<string | symbol, unknown>, prop: string | symbol, receiver: unknown) {
+        // Bypass tracking for JSON.stringify / Node console.log inspection so serializing
+        // or logging a tracked response doesn't falsely mark every untouched field as used.
+        if (prop === "toJSON" && !Object.prototype.hasOwnProperty.call(obj, "toJSON")) {
+          return () => obj;
+        }
+        if (prop === NODE_INSPECT_CUSTOM && !Object.prototype.hasOwnProperty.call(obj, prop)) {
+          return () => obj;
+        }
+
         if (
           typeof prop === "symbol" ||
           IGNORED_PROPS.has(prop) ||

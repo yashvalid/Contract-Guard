@@ -187,4 +187,54 @@ describe("ContractGuard SDK", () => {
     });
     producer.destroy();
   });
+
+  it("UsageTracker does not mark untouched fields when serialized with JSON.stringify", () => {
+    const tracker = new UsageTracker();
+    const user = tracker.createProxy({
+      id: "u_1",
+      email: "a@b.com",
+      unusedSecret: "ignore-me",
+    });
+
+    const serialized = JSON.stringify(user);
+    expect(serialized).toContain("unusedSecret");
+    expect(tracker.getPaths()).toEqual([]);
+
+    void user.email;
+    expect(tracker.getPaths()).toEqual(["email"]);
+  });
+
+  it("ContractGuardProducerSdk rotates sample window and skips redundant flushes when clean", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "c_1", version: "1.0.0" }),
+    } as unknown as globalThis.Response);
+
+    const producer = new ContractGuardProducerSdk({
+      service: "user-service",
+      version: "1.0.0",
+      registryUrl: "http://registry.test",
+      apiKey: "cg_live_test",
+      maxSamplesPerEndpoint: 2,
+      flushIntervalMs: 0,
+    });
+
+    producer.recordSample("GET /users/:id", "http_response", { id: "1", legacy: "old" });
+    producer.recordSample("GET /users/:id", "http_response", { id: "2", legacy: "old" });
+    await producer.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // No new samples -> should not flush again
+    await producer.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Sliding window evicts oldest samples and learns new shape
+    producer.recordSample("GET /users/:id", "http_response", { id: "3", plan: "pro" });
+    producer.recordSample("GET /users/:id", "http_response", { id: "4", plan: "pro" });
+    await producer.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondPayload = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(secondPayload.fields.map((f: { name: string }) => f.name)).toEqual(["id", "plan"]);
+    producer.destroy();
+  });
 });
