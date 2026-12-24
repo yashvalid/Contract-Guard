@@ -1,18 +1,34 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import dotenv from "dotenv";
-import type { DiffResult } from "../types.js";
+import type { DiffChange, DiffResult } from "../types.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
 
 dotenv.config();
 
 export const QUEUE_NAME = "contractguard-notifications";
 
+export interface ConsumerAlertTarget {
+  service: string;
+  ownerTeam?: string | null;
+  contactEmail?: string | null;
+  slackWebhookUrl?: string | null;
+  slackChannel?: string | null;
+}
+
 export interface NotificationJobData {
   diffResult: DiffResult;
   affectedConsumers: string[];
+  consumerTargets?: ConsumerAlertTarget[];
+  migrationSteps?: string[];
   triggeredBy?: string;
   webhookUrl?: string;
+}
+
+export interface NotificationRoute {
+  webhookUrl?: string;
+  consumers: ConsumerAlertTarget[];
+  isFallback: boolean;
 }
 
 const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
@@ -69,89 +85,196 @@ export async function enqueueNotificationJob(data: NotificationJobData): Promise
   }
 }
 
-export async function processNotification(data: NotificationJobData): Promise<void> {
-  const { diffResult, affectedConsumers, triggeredBy } = data;
-  const webhookUrl = data.webhookUrl || process.env.SLACK_WEBHOOK_URL;
+export function resolveNotificationRoutes(
+  data: NotificationJobData,
+  fallbackEnvWebhook = process.env.SLACK_WEBHOOK_URL
+): NotificationRoute[] {
+  const workspaceWebhook = data.webhookUrl?.trim() || fallbackEnvWebhook?.trim() || undefined;
+  const targets: ConsumerAlertTarget[] =
+    data.consumerTargets && data.consumerTargets.length > 0
+      ? data.consumerTargets
+      : (data.affectedConsumers || []).map((service) => ({ service }));
 
-  const breakingChanges = (diffResult.changes || []).filter(
-    (c) => c.severity === "breaking"
-  );
-  const isDiscord = Boolean(
-    webhookUrl && /discord(app)?\.com\/api\/webhooks/i.test(webhookUrl)
-  );
+  const groupedByWebhook = new Map<string, ConsumerAlertTarget[]>();
+  const fallbackConsumers: ConsumerAlertTarget[] = [];
 
-  const payload = isDiscord
-    ? {
-        content: [
-          `**Breaking Change Alert: \`${diffResult.service}\`**`,
-          `• **Endpoint:** \`${diffResult.endpoint}\` (\`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\`)`,
-          `• **Triggered By:** ${triggeredBy || "CI Check"}`,
-          `• **Affected Consumers:** ${affectedConsumers.join(", ") || "None"}`,
-          ...breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`),
-        ].join("\n"),
-      }
-    : {
-        text: `CONTRACT BREAKING CHANGE DETECTED in service ${diffResult.service}`,
-        blocks: [
-          {
-            type: "header",
-            text: {
-              type: "plain_text",
-              text: `Breaking Change Alert: ${diffResult.service}`,
-              emoji: true,
-            },
-          },
-          {
-            type: "section",
-            fields: [
-              { type: "mrkdwn", text: `*Endpoint:* \`${diffResult.endpoint}\`` },
-              {
-                type: "mrkdwn",
-                text: `*Version:* \`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\``,
-              },
-              {
-                type: "mrkdwn",
-                text: `*Triggered By:* ${triggeredBy || "CI/CD Check"}`,
-              },
-              {
-                type: "mrkdwn",
-                text: `*Affected Teams:* ${affectedConsumers.join(", ") || "None"}`,
-              },
-            ],
-          },
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `*Breaking Fields:* \n${breakingChanges
-                .map((c) => `• \`${c.path}\`: ${c.detail}`)
-                .join("\n")}`,
-            },
-          },
-        ],
-      };
-
-  if (webhookUrl) {
-    try {
-      const safeUrl = await assertSafeWebhookUrl(webhookUrl);
-      const response = await fetch(safeUrl.toString(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) {
-        throw new Error(`Webhook responded with HTTP ${response.status}`);
-      }
-      console.log(`Alert notification sent for ${diffResult.service}`);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`Failed to send alert notification:`, message);
-      throw err;
+  for (const target of targets) {
+    const teamWebhook = target.slackWebhookUrl?.trim();
+    if (teamWebhook) {
+      const existing = groupedByWebhook.get(teamWebhook) || [];
+      existing.push(target);
+      groupedByWebhook.set(teamWebhook, existing);
+    } else {
+      fallbackConsumers.push(target);
     }
-  } else {
-    console.log(`[WEBHOOK STUB] Affected Teams: [${affectedConsumers.join(", ")}]`);
-    console.log(JSON.stringify(payload, null, 2));
+  }
+
+  const routes: NotificationRoute[] = [];
+  for (const [webhookUrl, consumers] of groupedByWebhook.entries()) {
+    routes.push({ webhookUrl, consumers, isFallback: false });
+  }
+
+  if (fallbackConsumers.length > 0 || routes.length === 0) {
+    routes.push({
+      webhookUrl: workspaceWebhook,
+      consumers: fallbackConsumers,
+      isFallback: true,
+    });
+  }
+
+  return routes;
+}
+
+function formatConsumerTarget(target: ConsumerAlertTarget): string {
+  const meta = [target.ownerTeam, target.slackChannel, target.contactEmail].filter(Boolean);
+  return meta.length > 0 ? `${target.service} (${meta.join(" · ")})` : target.service;
+}
+
+function selectChangesForRoute(
+  allBreaking: DiffChange[],
+  route: NotificationRoute
+): DiffChange[] {
+  if (route.consumers.length === 0) return allBreaking;
+  const names = new Set(route.consumers.map((c) => c.service));
+  const scoped = allBreaking.filter(
+    (c) =>
+      c.affectedConsumers.some((name) => names.has(name)) ||
+      (route.isFallback && c.affectedConsumers.length === 0)
+  );
+  return scoped.length > 0 ? scoped : allBreaking;
+}
+
+export function buildAlertPayload(
+  data: NotificationJobData,
+  route: NotificationRoute
+): Record<string, unknown> {
+  const { diffResult, triggeredBy } = data;
+  const allBreaking = (diffResult.changes || []).filter((c) => c.severity === "breaking");
+  const breakingChanges = selectChangesForRoute(allBreaking, route);
+  const migrationSteps = data.migrationSteps || diffResult.migrationSteps || [];
+  const consumerSummary =
+    route.consumers.map(formatConsumerTarget).join(", ") ||
+    data.affectedConsumers.join(", ") ||
+    "None";
+
+  const isDiscord = Boolean(
+    route.webhookUrl && /discord(app)?\.com\/api\/webhooks/i.test(route.webhookUrl)
+  );
+
+  if (isDiscord) {
+    const lines = [
+      `**Breaking Change Alert: \`${diffResult.service}\`**`,
+      `• **Endpoint:** \`${diffResult.endpoint}\` (\`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\`)`,
+      `• **Triggered By:** ${triggeredBy || "CI Check"}`,
+      `• **Affected Consumers:** ${consumerSummary}`,
+      ...breakingChanges.map((c) => `• \`${c.path}\`: ${c.detail}`),
+    ];
+    if (migrationSteps.length > 0) {
+      lines.push("**Suggested Migration (Expand & Contract):**");
+      lines.push(...migrationSteps.map((s) => `• ${s}`));
+    }
+    return { content: lines.join("\n") };
+  }
+
+  const channels = Array.from(
+    new Set(route.consumers.map((c) => c.slackChannel?.trim()).filter(Boolean))
+  );
+  const blocks: Record<string, unknown>[] = [
+    {
+      type: "header",
+      text: {
+        type: "plain_text",
+        text: `Breaking Change Alert: ${diffResult.service}`,
+        emoji: true,
+      },
+    },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: `*Endpoint:* \`${diffResult.endpoint}\`` },
+        {
+          type: "mrkdwn",
+          text: `*Version:* \`${diffResult.fromVersion}\` -> \`${diffResult.toVersion}\``,
+        },
+        {
+          type: "mrkdwn",
+          text: `*Triggered By:* ${triggeredBy || "CI/CD Check"}`,
+        },
+        {
+          type: "mrkdwn",
+          text: `*Affected Teams:* ${consumerSummary}`,
+        },
+      ],
+    },
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Breaking Fields:* \n${breakingChanges
+          .map((c) => `• \`${c.path}\`: ${c.detail}`)
+          .join("\n")}`,
+      },
+    },
+  ];
+
+  if (migrationSteps.length > 0) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Suggested Migration (Expand & Contract):* \n${migrationSteps
+          .map((s) => `• ${s}`)
+          .join("\n")}`,
+      },
+    });
+  }
+
+  return {
+    ...(channels.length === 1 ? { channel: channels[0] } : {}),
+    text: `CONTRACT BREAKING CHANGE DETECTED in service ${diffResult.service}`,
+    blocks,
+  };
+}
+
+export async function processNotification(data: NotificationJobData): Promise<void> {
+  const routes = resolveNotificationRoutes(data);
+  const deliveries = await Promise.allSettled(
+    routes.map(async (route) => {
+      const payload = buildAlertPayload(data, route);
+      if (route.webhookUrl) {
+        const safeUrl = await assertSafeWebhookUrl(route.webhookUrl, {
+          resolveDns: process.env.NODE_ENV !== "test",
+        });
+        const response = await fetch(safeUrl.toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          throw new Error(`Webhook responded with HTTP ${response.status}`);
+        }
+        console.log(
+          `Alert notification sent for ${data.diffResult.service} (${route.consumers.map((c) => c.service).join(", ") || "workspace"})`
+        );
+      } else {
+        console.log(
+          `[WEBHOOK STUB] Affected Teams: [${route.consumers.map(formatConsumerTarget).join(", ") || data.affectedConsumers.join(", ")}]`
+        );
+        console.log(JSON.stringify(payload, null, 2));
+      }
+    })
+  );
+
+  const failures = deliveries.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected"
+  );
+  if (failures.length > 0) {
+    const messages = failures.map((f) =>
+      f.reason instanceof Error ? f.reason.message : String(f.reason)
+    );
+    console.error("Failed to send one or more alert notifications:", messages.join("; "));
+    throw new Error(`Failed to send ${failures.length} notification(s): ${messages.join("; ")}`);
   }
 }
 
