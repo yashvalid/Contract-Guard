@@ -183,6 +183,63 @@ function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void 
   );
 }
 
+interface FlattenedSchemaRow {
+  path: string;
+  label: string;
+  depth: number;
+  field: SchemaField;
+}
+
+function flattenSchemaRows(
+  fields: SchemaField[] | undefined,
+  parentPath = "",
+  depth = 0
+): FlattenedSchemaRow[] {
+  const rows: FlattenedSchemaRow[] = [];
+  for (const field of fields || []) {
+    const path = parentPath ? `${parentPath}.${field.name}` : field.name;
+    rows.push({ path, label: field.name, depth, field });
+    if (field.type === "object" && Array.isArray(field.children) && field.children.length > 0) {
+      rows.push(...flattenSchemaRows(field.children, path, depth + 1));
+    }
+    if (field.type === "array" && field.items) {
+      const itemName = field.items.name || "items";
+      const itemPath = `${path}.${itemName}`;
+      rows.push({ path: itemPath, label: `[${itemName}]`, depth: depth + 1, field: field.items });
+      if (Array.isArray(field.items.children) && field.items.children.length > 0) {
+        rows.push(...flattenSchemaRows(field.items.children, itemPath, depth + 2));
+      }
+    }
+  }
+  return rows;
+}
+
+function normalizeUsagePath(path: string): string {
+  return path.replace(/\.items(?=\.|$)/g, ".*").replace(/\.\d+(?=\.|$)/g, ".*");
+}
+
+function endpointsMatchUi(a: string, b: string): boolean {
+  const trimA = a.trim();
+  const trimB = b.trim();
+  if (trimA === trimB) return true;
+  if (!trimA.includes("/") && !trimB.includes("/")) return false;
+  const parse = (val: string) => {
+    const m = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(.+)$/i.exec(val);
+    const raw = (m ? m[2] : val).split("?")[0].trim();
+    const path = raw.startsWith("/") ? raw.replace(/\/+$/, "") || "/" : `/${raw}`;
+    return { method: m ? m[1].toUpperCase() : null, path };
+  };
+  const pa = parse(trimA);
+  const pb = parse(trimB);
+  if (pa.method && pb.method && pa.method !== pb.method) return false;
+  if (pa.path === pb.path) return true;
+  const sa = pa.path.split("/").filter(Boolean);
+  const sb = pb.path.split("/").filter(Boolean);
+  if (sa.length !== sb.length) return false;
+  const isParam = (s: string) => s.startsWith(":") || (s.startsWith("{") && s.endsWith("}"));
+  return sa.every((seg, i) => seg === sb[i] || isParam(seg) || isParam(sb[i]));
+}
+
 function inferFieldNode(name: string, value: unknown): SchemaField {
   if (value === null) return { name, type: "null", required: true, nullable: true };
   if (Array.isArray(value)) {
@@ -1191,13 +1248,17 @@ export default function App() {
   const selectedContractFields = Array.isArray(selectedContract?.schema?.fields)
     ? selectedContract.schema.fields
     : [];
+  const flattenedSelectedFields = useMemo(
+    () => flattenSchemaRows(selectedContractFields),
+    [selectedContractFields]
+  );
 
   const endpointConsumers = useMemo(() => {
     if (!selectedContract) return [];
     const type = selectedContract.schema?.interactionType || selectedContract.interaction_type;
     return serviceConsumers.filter(
       (c) =>
-        c.endpoint === selectedContract.endpoint &&
+        endpointsMatchUi(c.endpoint, selectedContract.endpoint) &&
         (!c.interactionType || !type || c.interactionType === type)
     );
   }, [serviceConsumers, selectedContract]);
@@ -1206,38 +1267,58 @@ export default function App() {
     const base = contracts[compareContractIndex];
     const next = selectedContract;
     if (!base || !next || base.id === next.id) return [];
-    const oldFields = new Map((base.schema?.fields || []).map((f) => [f.name, f]));
-    const newFields = new Map((next.schema?.fields || []).map((f) => [f.name, f]));
+    const oldFields = new Map(
+      flattenSchemaRows(base.schema?.fields || []).map((row) => [row.path, row.field])
+    );
+    const newFields = new Map(
+      flattenSchemaRows(next.schema?.fields || []).map((row) => [row.path, row.field])
+    );
     const diffs: { name: string; kind: "added" | "removed" | "changed"; detail: string }[] = [];
 
-    for (const [name, oldF] of oldFields.entries()) {
-      const newF = newFields.get(name);
+    for (const [path, oldF] of oldFields.entries()) {
+      const newF = newFields.get(path);
       if (!newF) {
-        diffs.push({ name, kind: "removed", detail: `Removed (${oldF.type})` });
+        diffs.push({ name: path, kind: "removed", detail: `Removed (${oldF.type})` });
       } else {
         if (oldF.type !== newF.type) {
-          diffs.push({ name, kind: "changed", detail: `Type: ${oldF.type} -> ${newF.type}` });
+          diffs.push({ name: path, kind: "changed", detail: `Type: ${oldF.type} -> ${newF.type}` });
         }
         if (Boolean(oldF.required) !== Boolean(newF.required)) {
           diffs.push({
-            name,
+            name: path,
             kind: "changed",
             detail: newF.required ? "Optional -> Required" : "Required -> Optional",
           });
         }
         if (Boolean(oldF.nullable) !== Boolean(newF.nullable)) {
           diffs.push({
-            name,
+            name: path,
             kind: "changed",
             detail: newF.nullable ? "Non-null -> Nullable" : "Nullable -> Non-null",
           });
         }
+        if ((oldF.format || "") !== (newF.format || "")) {
+          diffs.push({
+            name: path,
+            kind: "changed",
+            detail: `Format: ${oldF.format || "none"} -> ${newF.format || "none"}`,
+          });
+        }
+        const oldEnumKey = JSON.stringify(oldF.enum || []);
+        const newEnumKey = JSON.stringify(newF.enum || []);
+        if (oldEnumKey !== newEnumKey) {
+          diffs.push({
+            name: path,
+            kind: "changed",
+            detail: `Enum: [${(oldF.enum || []).join(", ")}] -> [${(newF.enum || []).join(", ")}]`,
+          });
+        }
       }
     }
-    for (const [name, newF] of newFields.entries()) {
-      if (!oldFields.has(name)) {
+    for (const [path, newF] of newFields.entries()) {
+      if (!oldFields.has(path)) {
         diffs.push({
-          name,
+          name: path,
           kind: "added",
           detail: `Added (${newF.type}, ${newF.required ? "required" : "optional"})`,
         });
@@ -2441,7 +2522,7 @@ npm run ci:check`}
 
                         {versionDiffItems.length === 0 ? (
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
-                            No top-level field differences between these versions.
+                            No field differences between these versions.
                           </div>
                         ) : (
                           <div className="space-y-2">
@@ -2480,24 +2561,50 @@ npm run ci:check`}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {selectedContractFields.map((field, idx) => {
+                            {flattenedSelectedFields.map((row) => {
+                              const { field, path, label, depth } = row;
+                              const normalizedPath = normalizeUsagePath(path);
                               const readers = endpointConsumers
                                 .filter((c) =>
-                                  (c.fieldsUsed || []).some(
-                                    (u) => u === field.name || u.startsWith(`${field.name}.`)
-                                  )
+                                  (c.fieldsUsed || []).some((u) => {
+                                    const nu = normalizeUsagePath(u);
+                                    return (
+                                      nu === normalizedPath ||
+                                      nu.startsWith(`${normalizedPath}.`)
+                                    );
+                                  })
                                 )
                                 .map((c) => c.consumerService);
                               return (
-                                <tr key={idx} className="hover:bg-slate-50/70">
+                                <tr key={path} className="hover:bg-slate-50/70">
                                   <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-900">
-                                    {field.name}
+                                    <span
+                                      className="inline-flex items-center gap-1"
+                                      style={{ paddingLeft: `${depth * 14}px` }}
+                                    >
+                                      {depth > 0 && (
+                                        <span className="text-slate-300">└</span>
+                                      )}
+                                      <span title={path}>{label}</span>
+                                    </span>
                                   </td>
                                   <td className="px-4 py-2.5">
-                                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
-                                      {field.type}
-                                      {field.nullable ? " | null" : ""}
-                                    </span>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
+                                        {field.type}
+                                        {field.nullable ? " | null" : ""}
+                                      </span>
+                                      {field.format && (
+                                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
+                                          {field.format}
+                                        </span>
+                                      )}
+                                      {field.enum && field.enum.length > 0 && (
+                                        <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                                          enum({field.enum.length})
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="px-4 py-2.5">
                                     {field.required ? (
