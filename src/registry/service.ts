@@ -2,6 +2,7 @@ import { pool } from "../db/index.js";
 import { endpointsMatch } from "../diff/engine.js";
 import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
 import { matchEndpointPath } from "../mock/generator.js";
+import { normalizeEnvironment, pickLatestContractRow } from "./semver.js";
 import type {
   ConsumerUsage,
   ContractSchema,
@@ -51,6 +52,7 @@ export interface ContractRecord {
   service_name: string;
   endpoint: string;
   interaction_type: InteractionType;
+  environment?: string;
   version: string;
   schema: ContractSchema;
   created_at: Date | string;
@@ -61,6 +63,7 @@ export interface CheckRecord {
   service_id: string;
   service_name: string;
   endpoint: string;
+  environment?: string;
   from_version: string | null;
   to_version: string;
   verdict: "pass" | "fail";
@@ -75,6 +78,7 @@ interface ConsumerUsageRow {
   producer_service: string;
   endpoint: string;
   interaction_type: InteractionType;
+  environment?: string;
   fields_used: string[] | null;
   field_timestamps: Record<string, string> | string | null;
   last_reported_at: Date | string;
@@ -126,23 +130,27 @@ export async function publishContract(
   endpoint: string,
   interactionType: InteractionType,
   version: string,
-  fields: SchemaField[]
+  fields: SchemaField[],
+  options: { rootType?: "object" | "array"; environment?: string } = {}
 ): Promise<ContractRecord> {
   const service = await registerService(userId, serviceName);
+  const environment = normalizeEnvironment(options.environment);
   const contractSchema: ContractSchema = {
     service: serviceName,
     endpoint,
     interactionType,
+    ...(options.rootType === "array" ? { rootType: "array" } : {}),
+    environment,
     version,
     fields,
   };
 
   const res = await pool.query<ContractRecord>(
-    `INSERT INTO contracts (service_id, endpoint, interaction_type, version, schema)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (service_id, endpoint, interaction_type, version) DO UPDATE SET schema = EXCLUDED.schema
+    `INSERT INTO contracts (service_id, endpoint, interaction_type, environment, version, schema)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (service_id, endpoint, interaction_type, version, environment) DO UPDATE SET schema = EXCLUDED.schema
      RETURNING *`,
-    [service.id, endpoint, interactionType, version, JSON.stringify(contractSchema)]
+    [service.id, endpoint, interactionType, environment, version, JSON.stringify(contractSchema)]
   );
   return { ...res.rows[0], service_name: serviceName };
 }
@@ -151,47 +159,54 @@ export async function getLatestContract(
   userId: string,
   serviceName: string,
   endpoint: string,
-  interactionType?: InteractionType
+  interactionType?: InteractionType,
+  environment = "production"
 ): Promise<ContractSchema | null> {
-  const params: unknown[] = [userId, serviceName, endpoint];
-  let query = `SELECT c.schema FROM contracts c
+  const env = normalizeEnvironment(environment);
+  const params: unknown[] = [userId, serviceName, endpoint, env];
+  let query = `SELECT c.version, c.created_at, c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3`;
+     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3 AND c.environment = $4`;
 
   if (interactionType) {
     params.push(interactionType);
     query += ` AND c.interaction_type = $${params.length}`;
   }
 
-  query += ` ORDER BY c.created_at DESC LIMIT 1`;
-
-  const res = await pool.query<{ schema: ContractSchema | string }>(query, params);
+  const res = await pool.query<{
+    version: string;
+    created_at: Date | string;
+    schema: ContractSchema | string;
+  }>(query, params);
   if (res.rows.length > 0) {
-    return typeof res.rows[0].schema === "string"
-      ? (JSON.parse(res.rows[0].schema) as ContractSchema)
-      : res.rows[0].schema;
+    const latest = pickLatestContractRow(res.rows)!;
+    return typeof latest.schema === "string"
+      ? (JSON.parse(latest.schema) as ContractSchema)
+      : latest.schema;
   }
 
   // Fallback to canonical endpoint match (e.g. GET /users/{id} vs GET /users/:id vs /users/:id)
-  const fallbackParams: unknown[] = [userId, serviceName];
-  let fallbackQuery = `SELECT c.endpoint, c.schema FROM contracts c
+  const fallbackParams: unknown[] = [userId, serviceName, env];
+  let fallbackQuery = `SELECT c.endpoint, c.version, c.created_at, c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2`;
+     WHERE s.user_id = $1 AND s.name = $2 AND c.environment = $3`;
   if (interactionType) {
     fallbackParams.push(interactionType);
     fallbackQuery += ` AND c.interaction_type = $${fallbackParams.length}`;
   }
-  fallbackQuery += ` ORDER BY c.created_at DESC`;
 
-  const fallbackRes = await pool.query<{ endpoint: string; schema: ContractSchema | string }>(
-    fallbackQuery,
-    fallbackParams
-  );
-  const matched = fallbackRes.rows.find((row) => endpointsMatch(row.endpoint, endpoint));
-  if (!matched) return null;
-  return typeof matched.schema === "string"
-    ? (JSON.parse(matched.schema) as ContractSchema)
-    : matched.schema;
+  const fallbackRes = await pool.query<{
+    endpoint: string;
+    version: string;
+    created_at: Date | string;
+    schema: ContractSchema | string;
+  }>(fallbackQuery, fallbackParams);
+  const matchingRows = fallbackRes.rows.filter((row) => endpointsMatch(row.endpoint, endpoint));
+  const latest = pickLatestContractRow(matchingRows);
+  if (!latest) return null;
+  return typeof latest.schema === "string"
+    ? (JSON.parse(latest.schema) as ContractSchema)
+    : latest.schema;
 }
 
 export async function getContractForMock(
@@ -202,15 +217,17 @@ export async function getContractForMock(
     version?: string;
     interactionType?: InteractionType;
     method?: string;
+    environment?: string;
   } = {}
 ): Promise<ContractSchema | null> {
   const parseSchema = (raw: ContractSchema | string): ContractSchema =>
     typeof raw === "string" ? (JSON.parse(raw) as ContractSchema) : raw;
+  const env = normalizeEnvironment(options.environment);
 
-  const exactParams: unknown[] = [userId, serviceName, endpointOrPath];
-  let exactQuery = `SELECT c.schema FROM contracts c
+  const exactParams: unknown[] = [userId, serviceName, endpointOrPath, env];
+  let exactQuery = `SELECT c.version, c.created_at, c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3`;
+     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3 AND c.environment = $4`;
 
   if (options.version) {
     exactParams.push(options.version);
@@ -220,17 +237,21 @@ export async function getContractForMock(
     exactParams.push(options.interactionType);
     exactQuery += ` AND c.interaction_type = $${exactParams.length}`;
   }
-  exactQuery += ` ORDER BY c.created_at DESC LIMIT 1`;
 
-  const exactRes = await pool.query<{ schema: ContractSchema | string }>(exactQuery, exactParams);
+  const exactRes = await pool.query<{
+    version: string;
+    created_at: Date | string;
+    schema: ContractSchema | string;
+  }>(exactQuery, exactParams);
   if (exactRes.rows.length > 0) {
-    return parseSchema(exactRes.rows[0].schema);
+    const picked = pickLatestContractRow(exactRes.rows)!;
+    return parseSchema(picked.schema);
   }
 
-  const listParams: unknown[] = [userId, serviceName];
-  let listQuery = `SELECT c.endpoint, c.schema FROM contracts c
+  const listParams: unknown[] = [userId, serviceName, env];
+  let listQuery = `SELECT c.endpoint, c.version, c.created_at, c.schema FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2`;
+     WHERE s.user_id = $1 AND s.name = $2 AND c.environment = $3`;
 
   if (options.version) {
     listParams.push(options.version);
@@ -240,25 +261,32 @@ export async function getContractForMock(
     listParams.push(options.interactionType);
     listQuery += ` AND c.interaction_type = $${listParams.length}`;
   }
-  listQuery += ` ORDER BY c.created_at DESC`;
 
-  const listRes = await pool.query<{ endpoint: string; schema: ContractSchema | string }>(
-    listQuery,
-    listParams
-  );
+  const listRes = await pool.query<{
+    endpoint: string;
+    version: string;
+    created_at: Date | string;
+    schema: ContractSchema | string;
+  }>(listQuery, listParams);
 
   if (options.method) {
-    const methodMatch = listRes.rows.find((row) =>
+    const methodMatches = listRes.rows.filter((row) =>
       matchEndpointPath(row.endpoint, endpointOrPath, options.method)
     );
-    return methodMatch ? parseSchema(methodMatch.schema) : null;
+    const picked = pickLatestContractRow(methodMatches);
+    return picked ? parseSchema(picked.schema) : null;
   }
 
-  const preferred =
-    listRes.rows.find((row) => matchEndpointPath(row.endpoint, endpointOrPath, "GET")) ||
-    listRes.rows.find((row) => matchEndpointPath(row.endpoint, endpointOrPath));
+  const getMatches = listRes.rows.filter((row) =>
+    matchEndpointPath(row.endpoint, endpointOrPath, "GET")
+  );
+  const anyMatches =
+    getMatches.length > 0
+      ? getMatches
+      : listRes.rows.filter((row) => matchEndpointPath(row.endpoint, endpointOrPath));
+  const picked = pickLatestContractRow(anyMatches);
 
-  return preferred ? parseSchema(preferred.schema) : null;
+  return picked ? parseSchema(picked.schema) : null;
 }
 
 export function pruneStaleFields(
@@ -300,10 +328,12 @@ export async function reportConsumerUsage(
   endpoint: string,
   interactionType: InteractionType,
   fieldsUsed: string[],
-  ttlDays = 30
+  ttlDays = 30,
+  environment = "production"
 ): Promise<Record<string, unknown>> {
   const consumer = await registerService(userId, consumerService);
   const producer = await registerService(userId, producerService);
+  const env = normalizeEnvironment(environment);
   const nowIso = new Date().toISOString();
 
   const existingRes = await pool.query<{
@@ -312,8 +342,8 @@ export async function reportConsumerUsage(
   }>(
     `SELECT fields_used, field_timestamps FROM consumer_usage
      WHERE consumer_service_id = $1 AND producer_service_id = $2
-       AND endpoint = $3 AND interaction_type = $4`,
-    [consumer.id, producer.id, endpoint, interactionType]
+       AND endpoint = $3 AND interaction_type = $4 AND environment = $5`,
+    [consumer.id, producer.id, endpoint, interactionType, env]
   );
 
   const mergedMap: Record<string, string> = {};
@@ -336,9 +366,9 @@ export async function reportConsumerUsage(
   const mergedFields = Object.keys(mergedMap);
 
   const res = await pool.query<Record<string, unknown>>(
-    `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, fields_used, field_timestamps, last_reported_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now())
-     ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type)
+    `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, environment, fields_used, field_timestamps, last_reported_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+     ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type, environment)
      DO UPDATE SET
        fields_used = EXCLUDED.fields_used,
        field_timestamps = EXCLUDED.field_timestamps,
@@ -349,6 +379,7 @@ export async function reportConsumerUsage(
       producer.id,
       endpoint,
       interactionType,
+      env,
       mergedFields,
       JSON.stringify(mergedMap),
     ]
@@ -363,17 +394,19 @@ export async function reportConsumerUsage(
 export async function getConsumerUsageForProducer(
   userId: string,
   producerService: string,
-  ttlDays = 30
+  ttlDays = 30,
+  environment = "production"
 ): Promise<ConsumerUsage[]> {
+  const env = normalizeEnvironment(environment);
   const res = await pool.query<ConsumerUsageRow>(
     `SELECT u.id, c.name as consumer_service, p.name as producer_service,
-            u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
+            u.endpoint, u.interaction_type, u.environment, u.fields_used, u.field_timestamps, u.last_reported_at
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
      JOIN services p ON u.producer_service_id = p.id
-     WHERE p.user_id = $1 AND p.name = $2
+     WHERE p.user_id = $1 AND p.name = $2 AND u.environment = $3
      ORDER BY u.last_reported_at DESC`,
-    [userId, producerService]
+    [userId, producerService, env]
   );
   return res.rows.map((row) => {
     const { activeFields } = pruneStaleFields(
@@ -387,6 +420,7 @@ export async function getConsumerUsageForProducer(
       producerService: row.producer_service,
       endpoint: row.endpoint,
       interactionType: row.interaction_type,
+      environment: row.environment || "production",
       fieldsUsed: activeFields,
       lastReportedAt: row.last_reported_at,
     };
@@ -396,11 +430,12 @@ export async function getConsumerUsageForProducer(
 export async function listConsumerUsage(
   userId: string,
   producerService?: string,
-  ttlDays = 30
+  ttlDays = 30,
+  environment?: string
 ): Promise<ConsumerUsage[]> {
   const params: unknown[] = [userId];
   let query = `SELECT u.id, c.name as consumer_service, p.name as producer_service,
-                      u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
+                      u.endpoint, u.interaction_type, u.environment, u.fields_used, u.field_timestamps, u.last_reported_at
                FROM consumer_usage u
                JOIN services c ON u.consumer_service_id = c.id
                JOIN services p ON u.producer_service_id = p.id
@@ -408,6 +443,10 @@ export async function listConsumerUsage(
   if (producerService) {
     params.push(producerService);
     query += ` AND p.name = $${params.length}`;
+  }
+  if (environment) {
+    params.push(normalizeEnvironment(environment));
+    query += ` AND u.environment = $${params.length}`;
   }
   query += ` ORDER BY u.last_reported_at DESC`;
 
@@ -424,6 +463,7 @@ export async function listConsumerUsage(
       producerService: row.producer_service,
       endpoint: row.endpoint,
       interactionType: row.interaction_type,
+      environment: row.environment || "production",
       fieldsUsed: activeFields,
       lastReportedAt: row.last_reported_at,
     };
@@ -452,17 +492,20 @@ export async function recordCheck(
   toVersion: string,
   verdict: "pass" | "fail",
   diffResult: DiffResult,
-  triggeredBy?: string
+  triggeredBy?: string,
+  environment = "production"
 ): Promise<CheckRecord> {
   const service = await registerService(userId, serviceName);
+  const env = normalizeEnvironment(environment);
 
   const res = await pool.query<CheckRecord>(
-    `INSERT INTO checks (service_id, endpoint, from_version, to_version, verdict, diff_result, triggered_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO checks (service_id, endpoint, environment, from_version, to_version, verdict, diff_result, triggered_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [
       service.id,
       endpoint,
+      env,
       fromVersion,
       toVersion,
       verdict,
@@ -488,14 +531,22 @@ export async function listServices(userId: string): Promise<ServiceRecord[]> {
 
 export async function getContractHistory(
   userId: string,
-  serviceName: string
+  serviceName: string,
+  environment?: string
 ): Promise<ContractRecord[]> {
-  const res = await pool.query<Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }>(
-    `SELECT c.*, s.name as service_name FROM contracts c
+  const params: unknown[] = [userId, serviceName];
+  let query = `SELECT c.*, s.name as service_name FROM contracts c
      JOIN services s ON c.service_id = s.id
-     WHERE s.user_id = $1 AND s.name = $2
-     ORDER BY c.created_at DESC`,
-    [userId, serviceName]
+     WHERE s.user_id = $1 AND s.name = $2`;
+  if (environment) {
+    params.push(normalizeEnvironment(environment));
+    query += ` AND c.environment = $${params.length}`;
+  }
+  query += ` ORDER BY c.created_at DESC`;
+
+  const res = await pool.query<Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }>(
+    query,
+    params
   );
   return res.rows.map((row) => ({
     ...row,
@@ -509,7 +560,8 @@ export async function getContractHistory(
 export async function getRecentChecks(
   userId: string,
   serviceName?: string,
-  endpoint?: string
+  endpoint?: string,
+  environment?: string
 ): Promise<CheckRecord[]> {
   let query = `SELECT chk.*, s.name as service_name FROM checks chk
                JOIN services s ON chk.service_id = s.id
@@ -523,6 +575,10 @@ export async function getRecentChecks(
   if (endpoint) {
     params.push(endpoint);
     query += ` AND chk.endpoint = $${params.length}`;
+  }
+  if (environment) {
+    params.push(normalizeEnvironment(environment));
+    query += ` AND chk.environment = $${params.length}`;
   }
 
   query += ` ORDER BY chk.created_at DESC LIMIT 50`;
@@ -605,37 +661,48 @@ export async function getServiceGraph(userId: string): Promise<{
 
 export async function getUnusedFieldsReport(
   userId: string,
-  serviceName?: string
+  serviceName?: string,
+  environment = "production"
 ): Promise<UnusedFieldsReport> {
-  const params: unknown[] = [userId];
-  let whereClause = "WHERE s.user_id = $1";
+  const env = normalizeEnvironment(environment);
+  const params: unknown[] = [userId, env];
+  let whereClause = "WHERE s.user_id = $1 AND c.environment = $2";
   if (serviceName) {
     params.push(serviceName);
     whereClause += ` AND s.name = $${params.length}`;
   }
 
-  const latestRes = await pool.query<
+  const allRes = await pool.query<
     Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }
   >(
-    `SELECT DISTINCT ON (c.service_id, c.endpoint)
-       c.*, s.name as service_name
+    `SELECT c.*, s.name as service_name
      FROM contracts c
      JOIN services s ON c.service_id = s.id
-     ${whereClause}
-     ORDER BY c.service_id, c.endpoint, c.created_at DESC`,
+     ${whereClause}`,
     params
   );
 
-  const latestContracts = latestRes.rows.map((row) => ({
-    ...row,
-    schema:
-      typeof row.schema === "string"
-        ? (JSON.parse(row.schema) as ContractSchema)
-        : row.schema,
-  }));
+  // Pick highest SemVer version per (service_id, endpoint, interaction_type)
+  const grouped = new Map<string, (Omit<ContractRecord, "schema"> & { schema: ContractSchema | string })[]>();
+  for (const row of allRes.rows) {
+    const key = `${row.service_id}:${row.endpoint}:${row.interaction_type}`;
+    const list = grouped.get(key) || [];
+    list.push(row);
+    grouped.set(key, list);
+  }
 
-  const usageParams: unknown[] = [userId];
-  let usageWhere = "WHERE p.user_id = $1";
+  const latestContracts = Array.from(grouped.values())
+    .map((group) => pickLatestContractRow(group)!)
+    .map((row) => ({
+      ...row,
+      schema:
+        typeof row.schema === "string"
+          ? (JSON.parse(row.schema) as ContractSchema)
+          : row.schema,
+    }));
+
+  const usageParams: unknown[] = [userId, env];
+  let usageWhere = "WHERE p.user_id = $1 AND u.environment = $2";
   if (serviceName) {
     usageParams.push(serviceName);
     usageWhere += ` AND p.name = $${usageParams.length}`;

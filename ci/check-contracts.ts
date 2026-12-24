@@ -68,11 +68,13 @@ async function runCiCheck(): Promise<void> {
   const triggeredBy = process.env.GITHUB_SHA
     ? `${process.env.GITHUB_REF_NAME || process.env.GITHUB_REF || "CI"} (${process.env.GITHUB_SHA.slice(0, 7)})`
     : "Local CLI";
+  const defaultEnvironment = process.env.CONTRACT_ENV || undefined;
 
   for (const contract of contractsToTest) {
+    const environment = contract.environment || defaultEnvironment;
     console.log(`\n--------------------------------------------------`);
     console.log(
-      `Checking Service: ${contract.service} | Endpoint: ${contract.endpoint} (${contract.interactionType || "http_response"} v${contract.version})`
+      `Checking Service: ${contract.service} | Endpoint: ${contract.endpoint} (${contract.interactionType || "http_response"} v${contract.version}${environment ? ` [${environment}]` : ""})`
     );
 
     try {
@@ -86,6 +88,8 @@ async function runCiCheck(): Promise<void> {
           service: contract.service,
           endpoint: contract.endpoint,
           interactionType: contract.interactionType,
+          ...(contract.rootType ? { rootType: contract.rootType } : {}),
+          ...(environment ? { environment } : {}),
           newVersion: contract.version,
           fields: contract.fields,
           triggeredBy,
@@ -172,6 +176,10 @@ async function runCiCheck(): Promise<void> {
           service: contract.service,
           endpoint: contract.endpoint,
           interactionType: contract.interactionType || "http_response",
+          ...(contract.rootType ? { rootType: contract.rootType } : {}),
+          ...(contract.environment || defaultEnvironment
+            ? { environment: contract.environment || defaultEnvironment }
+            : {}),
           version: contract.version,
           fields: contract.fields,
         }),
