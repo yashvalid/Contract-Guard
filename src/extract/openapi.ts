@@ -22,6 +22,8 @@ interface OpenApiSchemaNode {
   required?: string[];
   items?: OpenApiSchemaNode;
   allOf?: OpenApiSchemaNode[];
+  oneOf?: OpenApiSchemaNode[];
+  anyOf?: OpenApiSchemaNode[];
 }
 
 interface OpenApiParameter {
@@ -86,16 +88,51 @@ function resolveRef(doc: OpenApiDocument, ref: string): OpenApiSchemaNode | null
   return current as OpenApiSchemaNode;
 }
 
-function normalizeSchemaType(schema: OpenApiSchemaNode): {
+function normalizeSingleType(raw: string | undefined): FieldType | null {
+  if (!raw || raw === "null") return null;
+  if (raw === "integer") return "number";
+  return VALID_FIELD_TYPES.has(raw) ? (raw as FieldType) : null;
+}
+
+function normalizeSchemaType(
+  schema: OpenApiSchemaNode,
+  doc?: OpenApiDocument
+): {
   type: FieldType;
   nullable: boolean;
+  unionTypes?: FieldType[];
 } {
   let type = schema.type;
   let nullable = Boolean(schema.nullable);
+  const collectedTypes: FieldType[] = [];
 
   if (Array.isArray(type)) {
     nullable = nullable || type.includes("null");
-    type = type.find((t) => t !== "null") || "string";
+    for (const t of type) {
+      const normalized = normalizeSingleType(t);
+      if (normalized && !collectedTypes.includes(normalized)) {
+        collectedTypes.push(normalized);
+      }
+    }
+    type = collectedTypes[0] || "string";
+  }
+
+  const unionList = schema.oneOf || schema.anyOf;
+  if (Array.isArray(unionList) && unionList.length > 0) {
+    for (const variant of unionList) {
+      const resolved = variant.$ref && doc ? resolveRef(doc, variant.$ref) || variant : variant;
+      if (resolved.type === "null" || resolved.nullable) nullable = true;
+      const candidate = Array.isArray(resolved.type)
+        ? resolved.type.find((t) => t !== "null")
+        : resolved.type || (resolved.properties ? "object" : resolved.items ? "array" : undefined);
+      const normalized = normalizeSingleType(candidate);
+      if (normalized && !collectedTypes.includes(normalized)) {
+        collectedTypes.push(normalized);
+      }
+    }
+    if (!type && collectedTypes.length > 0) {
+      type = collectedTypes[0];
+    }
   }
 
   if (!type && schema.properties) type = "object";
@@ -106,7 +143,11 @@ function normalizeSchemaType(schema: OpenApiSchemaNode): {
     type = "string";
   }
 
-  return { type: type as FieldType, nullable };
+  return {
+    type: type as FieldType,
+    nullable,
+    ...(collectedTypes.length > 1 ? { unionTypes: collectedTypes } : {}),
+  };
 }
 
 function convertSchemaNode(
@@ -153,7 +194,7 @@ function convertSchemaNode(
     };
   }
 
-  const { type, nullable: baseNullable } = normalizeSchemaType(node);
+  const { type, nullable: baseNullable, unionTypes } = normalizeSchemaType(node, doc);
   const rawEnum = Array.isArray(node.enum) ? node.enum : undefined;
   const nullable = baseNullable || Boolean(rawEnum?.includes(null));
   const enumValues = rawEnum?.filter(
@@ -165,6 +206,7 @@ function convertSchemaNode(
     type,
     required: Boolean(required),
     ...(nullable ? { nullable: true } : {}),
+    ...(unionTypes && unionTypes.length > 1 ? { unionTypes } : {}),
     ...(enumValues && enumValues.length > 0 ? { enum: enumValues } : {}),
     ...(typeof node.format === "string" && node.format.trim()
       ? { format: node.format.trim() }
@@ -185,19 +227,24 @@ function convertSchemaNode(
   return field;
 }
 
-function extractFieldsFromObjectSchema(
+function extractShapeFromRootSchema(
   doc: OpenApiDocument,
   rawSchema: OpenApiSchemaNode | null | undefined
-): SchemaField[] {
-  if (!rawSchema || typeof rawSchema !== "object") return [];
+): { rootType: "object" | "array"; fields: SchemaField[] } {
+  if (!rawSchema || typeof rawSchema !== "object") {
+    return { rootType: "object", fields: [] };
+  }
   const root = convertSchemaNode(doc, rawSchema, "root", true);
   if (root.type === "object" && Array.isArray(root.children)) {
-    return root.children;
+    return { rootType: "object", fields: root.children };
   }
   if (root.type === "array" && root.items) {
-    return [root];
+    if (root.items.type === "object" && Array.isArray(root.items.children)) {
+      return { rootType: "array", fields: root.items.children };
+    }
+    return { rootType: "array", fields: [root] };
   }
-  return [];
+  return { rootType: "object", fields: [] };
 }
 
 /**
@@ -237,12 +284,13 @@ export function extractContractsFromOpenApi(
           : null);
 
       if (reqSchema) {
-        const fields = extractFieldsFromObjectSchema(doc, reqSchema);
+        const { rootType, fields } = extractShapeFromRootSchema(doc, reqSchema);
         if (fields.length > 0) {
           contracts.push({
             service: serviceName,
             endpoint,
             interactionType: "http_request",
+            ...(rootType === "array" ? { rootType } : {}),
             version,
             fields,
           });
@@ -257,12 +305,13 @@ export function extractContractsFromOpenApi(
         const resSchema =
           resp?.content?.["application/json"]?.schema || resp?.schema || null;
         if (resSchema) {
-          const fields = extractFieldsFromObjectSchema(doc, resSchema);
+          const { rootType, fields } = extractShapeFromRootSchema(doc, resSchema);
           if (fields.length > 0) {
             contracts.push({
               service: serviceName,
               endpoint,
               interactionType: "http_response",
+              ...(rootType === "array" ? { rootType } : {}),
               version,
               fields,
             });

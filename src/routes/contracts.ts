@@ -26,12 +26,15 @@ import type { ContractSchema, SchemaField, ServiceOwnership } from "../types.js"
 
 export const contractRouter = Router();
 
+const fieldTypeEnum = z.enum(["string", "number", "boolean", "object", "array", "null"]);
+
 const schemaFieldZod: z.ZodType<SchemaField> = z.lazy(() =>
   z.object({
     name: z.string().min(1),
-    type: z.enum(["string", "number", "boolean", "object", "array", "null"]),
+    type: fieldTypeEnum,
     required: z.boolean(),
     nullable: z.boolean().optional(),
+    unionTypes: z.array(fieldTypeEnum).min(2).optional(),
     enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
     format: z.string().min(1).optional(),
     children: z.array(schemaFieldZod).optional(),
@@ -577,6 +580,7 @@ contractRouter.post("/mock", async (req, res) => {
       includeOptional,
       nullifyNullable,
       arrayLength,
+      rootType: contract.rootType,
     });
 
     res.status(200).json({
@@ -637,6 +641,7 @@ contractRouter.get("/mock/:service/*", async (req, res) => {
       includeOptional,
       nullifyNullable,
       arrayLength,
+      rootType: contract.rootType,
     });
 
     res.setHeader("X-ContractGuard-Mock", "true");

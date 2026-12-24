@@ -476,4 +476,41 @@ describe("Diff Engine", () => {
     ]);
     expect(resDiff.changes.every((c) => c.severity === "breaking")).toBe(true);
   });
+
+  it("detects unionTypes changes and top-level rootType changes (object vs array)", () => {
+    const v1: ContractSchema = {
+      service: "catalog-service",
+      endpoint: "GET /items",
+      interactionType: "http_response",
+      rootType: "object",
+      version: "1.0.0",
+      fields: [{ name: "code", type: "string", required: true }],
+    };
+    const v2: ContractSchema = {
+      ...v1,
+      rootType: "array",
+      version: "2.0.0",
+      fields: [
+        { name: "code", type: "string", unionTypes: ["string", "number"], required: true },
+      ],
+    };
+
+    const consumers: ConsumerUsage[] = [
+      {
+        consumerService: "storefront",
+        producerService: "catalog-service",
+        endpoint: "GET /items",
+        interactionType: "http_response",
+        fieldsUsed: ["code"],
+      },
+    ];
+
+    const diff = diffContracts(v1, v2, consumers);
+    expect(diff.verdict).toBe("fail");
+    expect(diff.changes.map((c) => c.kind).sort()).toEqual([
+      "root_type_changed",
+      "union_type_added",
+    ]);
+    expect(diff.changes.every((c) => c.severity === "breaking")).toBe(true);
+  });
 });
