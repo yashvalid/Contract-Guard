@@ -430,6 +430,11 @@ export default function App() {
   const [showConsumerModal, setShowConsumerModal] = useState(false);
   const [showCheckModal, setShowCheckModal] = useState(false);
   const [showGitHubModal, setShowGitHubModal] = useState(false);
+  const [showMockModal, setShowMockModal] = useState(false);
+  const [mockPayload, setMockPayload] = useState<string>("");
+  const [mockLoading, setMockLoading] = useState(false);
+  const [mockError, setMockError] = useState("");
+  const [copiedMock, setCopiedMock] = useState(false);
   const [showChecklist, setShowChecklist] = useState(false);
 
   // GitHub OAuth & Repo Import States
@@ -1225,6 +1230,55 @@ export default function App() {
     showToast("Schema JSON copied.", "success");
     setTimeout(() => setCopiedSchema(false), 2500);
   };
+
+  async function handlePreviewMockPayload() {
+    if (!selectedContract || !selectedService) return;
+    setShowMockModal(true);
+    setMockLoading(true);
+    setMockError("");
+    setMockPayload("");
+    setCopiedMock(false);
+    try {
+      const res = await apiFetch("/api/mock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service: selectedService,
+          endpoint: selectedContract.endpoint,
+          version: selectedContract.version,
+          interactionType:
+            selectedContract.schema?.interactionType || selectedContract.interaction_type,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setMockPayload(JSON.stringify(data.payload, null, 2));
+      } else {
+        setMockError(data.error || "Failed to generate mock payload.");
+      }
+    } catch (err) {
+      setMockError(`Network error: ${errorMessage(err)}`);
+    } finally {
+      setMockLoading(false);
+    }
+  }
+
+  const copyMockPayload = () => {
+    if (!mockPayload) return;
+    navigator.clipboard.writeText(mockPayload);
+    setCopiedMock(true);
+    showToast("Mock payload copied.", "success");
+    setTimeout(() => setCopiedMock(false), 2500);
+  };
+
+  const selectedMockEndpointPath = useMemo(() => {
+    if (!selectedContract || !selectedService) return "";
+    const rawPath = selectedContract.endpoint
+      .replace(/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "")
+      .trim();
+    const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+    return `/mock/${encodeURIComponent(selectedService)}${normalizedPath}?version=${encodeURIComponent(selectedContract.version)}`;
+  }, [selectedContract, selectedService]);
 
   // 1. Auth Loading Skeleton
   if (authChecking) {
@@ -2230,7 +2284,7 @@ npm run ci:check`}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                         <button
                           type="button"
@@ -2271,6 +2325,15 @@ npm run ci:check`}
                           JSON
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={handlePreviewMockPayload}
+                        className="cg-btn-accent px-2.5 py-1.5 text-xs"
+                      >
+                        <Terminal size={13} />
+                        Preview Mock Payload
+                      </button>
 
                       <button
                         type="button"
@@ -3451,6 +3514,75 @@ npm run ci:check`}
         )}
       </Modal>
 
+      {/* MODAL 7: MOCK PAYLOAD PREVIEW */}
+      <Modal
+        open={showMockModal}
+        onClose={() => setShowMockModal(false)}
+        title="Mock Payload"
+        subtitle={
+          selectedContract
+            ? `${selectedService} · ${selectedContract.endpoint} · v${selectedContract.version}`
+            : undefined
+        }
+        icon={Terminal}
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-4">
+          {selectedMockEndpointPath && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <code className="truncate font-mono text-xs text-slate-700">
+                GET {selectedMockEndpointPath}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(selectedMockEndpointPath);
+                  showToast("Mock endpoint path copied.", "success");
+                }}
+                className="cg-btn-ghost shrink-0 px-2 py-1 text-xs"
+              >
+                <Copy size={12} />
+                Copy URL
+              </button>
+            </div>
+          )}
+
+          {mockLoading ? (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <div className="cg-skeleton h-4 w-1/3" />
+              <div className="cg-skeleton h-28 w-full" />
+            </div>
+          ) : mockError ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+              {mockError}
+            </div>
+          ) : (
+            <pre className="max-h-96 overflow-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+              {mockPayload}
+            </pre>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMockModal(false)}
+              className="cg-btn-secondary"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={!mockPayload || mockLoading}
+              onClick={copyMockPayload}
+              className="cg-btn-primary"
+            >
+              {copiedMock ? <Check size={14} /> : <Copy size={14} />}
+              {copiedMock ? "Copied" : "Copy JSON"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       {/* INTERACTIVE GUIDE & SPOTLIGHT */}
       <FeatureChecklist
         isOpen={showChecklist}
@@ -3486,6 +3618,7 @@ npm run ci:check`}
           showConsumerModal ||
           showCheckModal ||
           showGitHubModal ||
+          showMockModal ||
           showAccountModal
         }
         checklistProgress={checklistProgress}
