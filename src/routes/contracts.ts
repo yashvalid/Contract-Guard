@@ -32,6 +32,8 @@ const schemaFieldZod: z.ZodType<SchemaField> = z.lazy(() =>
     type: z.enum(["string", "number", "boolean", "object", "array", "null"]),
     required: z.boolean(),
     nullable: z.boolean().optional(),
+    enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
+    format: z.string().min(1).optional(),
     children: z.array(schemaFieldZod).optional(),
     items: schemaFieldZod.optional(),
   })

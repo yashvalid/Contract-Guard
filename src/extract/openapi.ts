@@ -16,6 +16,8 @@ interface OpenApiSchemaNode {
   $ref?: string;
   type?: string | string[];
   nullable?: boolean;
+  enum?: unknown[];
+  format?: string;
   properties?: Record<string, OpenApiSchemaNode>;
   required?: string[];
   items?: OpenApiSchemaNode;
@@ -151,12 +153,22 @@ function convertSchemaNode(
     };
   }
 
-  const { type, nullable } = normalizeSchemaType(node);
+  const { type, nullable: baseNullable } = normalizeSchemaType(node);
+  const rawEnum = Array.isArray(node.enum) ? node.enum : undefined;
+  const nullable = baseNullable || Boolean(rawEnum?.includes(null));
+  const enumValues = rawEnum?.filter(
+    (v): v is string | number | boolean =>
+      typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+  );
   const field: SchemaField = {
     name,
     type,
     required: Boolean(required),
     ...(nullable ? { nullable: true } : {}),
+    ...(enumValues && enumValues.length > 0 ? { enum: enumValues } : {}),
+    ...(typeof node.format === "string" && node.format.trim()
+      ? { format: node.format.trim() }
+      : {}),
   };
 
   if (type === "object" && node.properties && typeof node.properties === "object") {

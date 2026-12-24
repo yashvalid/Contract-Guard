@@ -194,11 +194,14 @@ async function runCiCheck(): Promise<void> {
   process.exit(0);
 }
 
+export const PR_COMMENT_MARKER = "<!-- contractguard-pr-comment -->";
+
 export function formatPullRequestComment(
   results: CheckRunItem[],
   hasFailures: boolean
 ): string {
   const lines = [
+    PR_COMMENT_MARKER,
     `## ContractGuard Check: ${hasFailures ? "FAIL (Breaking Changes)" : "PASS"}`,
     "",
     "| Service | Endpoint | Version | Verdict | Breaking Details |",
@@ -245,7 +248,7 @@ export function formatPullRequestComment(
   return lines.join("\n");
 }
 
-async function postPullRequestComment(
+export async function postPullRequestComment(
   results: CheckRunItem[],
   hasFailures: boolean
 ): Promise<void> {
@@ -257,23 +260,39 @@ async function postPullRequestComment(
   if (!token || !repo || !prNumber || results.length === 0) return;
 
   const body = formatPullRequestComment(results, hasFailures);
+  const headers = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    "User-Agent": "ContractGuard-CI",
+  };
 
   try {
-    const res = await fetch(
-      `https://api.github.com/repos/${repo}/issues/${prNumber}/comments`,
-      {
-        method: "POST",
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-          "User-Agent": "ContractGuard-CI",
-        },
-        body: JSON.stringify({ body }),
-      }
+    let existingCommentId: number | null = null;
+    const listRes = await fetch(
+      `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`,
+      { headers }
     );
+    if (listRes.ok) {
+      const comments = (await listRes.json()) as Array<{ id: number; body?: string }>;
+      const existing = comments.find((c) => c.body?.includes(PR_COMMENT_MARKER));
+      if (existing) existingCommentId = existing.id;
+    }
+
+    const url = existingCommentId
+      ? `https://api.github.com/repos/${repo}/issues/comments/${existingCommentId}`
+      : `https://api.github.com/repos/${repo}/issues/${prNumber}/comments`;
+    const method = existingCommentId ? "PATCH" : "POST";
+
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: JSON.stringify({ body }),
+    });
     if (res.ok) {
-      console.log(`Posted ContractGuard summary comment to PR #${prNumber}.`);
+      console.log(
+        `${existingCommentId ? "Updated" : "Posted"} ContractGuard summary comment on PR #${prNumber}.`
+      );
     } else {
       console.warn(`Could not post PR comment (HTTP ${res.status}).`);
     }

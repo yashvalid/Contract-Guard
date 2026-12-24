@@ -117,6 +117,28 @@ function singularizeHint(parentName: string): string {
   return parentName;
 }
 
+function sampleStringByFormat(format: string, index: number): string | null {
+  switch (format.toLowerCase()) {
+    case "email":
+      return index > 0 ? `user${index + 1}@example.com` : "user@example.com";
+    case "uuid":
+      return `550e8400-e29b-41d4-a716-44665544000${index}`;
+    case "uri":
+    case "url":
+      return index > 0 ? `https://example.com/${index + 1}` : "https://example.com";
+    case "date-time":
+      return "2026-01-15T10:30:00.000Z";
+    case "date":
+      return "2026-01-15";
+    case "ipv4":
+      return `192.0.2.${index + 1}`;
+    case "ipv6":
+      return `2001:db8::${index + 1}`;
+    default:
+      return null;
+  }
+}
+
 export function generateMockValue(
   field: SchemaField,
   options: MockGeneratorOptions = {},
@@ -125,9 +147,16 @@ export function generateMockValue(
 ): unknown {
   if (field.type === "null") return null;
   if (field.nullable && options.nullifyNullable) return null;
+  if (field.enum && field.enum.length > 0) {
+    return field.enum[index % field.enum.length];
+  }
 
   switch (field.type) {
     case "string":
+      if (field.format) {
+        const formatted = sampleStringByFormat(field.format, index);
+        if (formatted !== null) return formatted;
+      }
       return sampleString(field.name, index);
     case "number":
       return sampleNumber(field.name, index);

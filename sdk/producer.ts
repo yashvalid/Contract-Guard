@@ -18,6 +18,7 @@ interface SampleBufferEntry {
   endpoint: string;
   interactionType: InteractionType;
   samples: Record<string, unknown>[];
+  dirty: boolean;
 }
 
 export class ContractGuardProducerSdk {
@@ -78,13 +79,15 @@ export class ContractGuardProducerSdk {
     const key = `${interactionType}:${endpoint}`;
     let entry = this.sampleBuffer.get(key);
     if (!entry) {
-      entry = { endpoint, interactionType, samples: [] };
+      entry = { endpoint, interactionType, samples: [], dirty: false };
       this.sampleBuffer.set(key, entry);
     }
 
-    if (entry.samples.length < this.maxSamplesPerEndpoint) {
-      entry.samples.push(sampleObj);
+    if (entry.samples.length >= this.maxSamplesPerEndpoint) {
+      entry.samples.shift();
     }
+    entry.samples.push(sampleObj);
+    entry.dirty = true;
   }
 
   /**
@@ -153,11 +156,22 @@ export class ContractGuardProducerSdk {
    * Fails open if the registry is unreachable.
    */
   async flush(): Promise<unknown[]> {
-    const contracts = this.buildContracts();
-    if (contracts.length === 0) return [];
+    const dirtyEntries = Array.from(this.sampleBuffer.values()).filter((e) => e.dirty);
+    if (dirtyEntries.length === 0) return [];
 
     const results: unknown[] = [];
-    for (const contract of contracts) {
+    for (const entry of dirtyEntries) {
+      const fields = inferFieldsFromSamples(entry.samples);
+      if (fields.length === 0) continue;
+
+      const contract: ContractSchema = {
+        service: this.service || "",
+        endpoint: entry.endpoint,
+        interactionType: entry.interactionType,
+        version: this.version,
+        fields,
+      };
+
       try {
         const url =
           this.mode === "check"
@@ -186,6 +200,7 @@ export class ContractGuardProducerSdk {
         });
 
         if (res.ok) {
+          entry.dirty = false;
           results.push(await res.json());
         } else {
           console.warn(

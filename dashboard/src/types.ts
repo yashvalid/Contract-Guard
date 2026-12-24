@@ -15,6 +15,8 @@ export interface SchemaField {
   type: FieldType;
   required: boolean;
   nullable?: boolean;
+  enum?: Array<string | number | boolean>;
+  format?: string;
   children?: SchemaField[];
   items?: SchemaField;
 }

@@ -164,4 +164,29 @@ describe("Schema Converters", () => {
     expect(zod).toContain("id: z.string(),");
     expect(zod).toContain("age: z.number().nullable().optional(),");
   });
+
+  it("preserves enum and format from JSON Schema and emits union/z.enum in TS and Zod", () => {
+    const fields = fromJsonSchema({
+      type: "object",
+      required: ["status", "createdAt"],
+      properties: {
+        status: { type: "string", enum: ["pending", "paid"] },
+        createdAt: { type: "string", format: "date-time" },
+      },
+    });
+
+    expect(fields).toEqual([
+      { name: "status", type: "string", required: true, enum: ["pending", "paid"] },
+      { name: "createdAt", type: "string", required: true, format: "date-time" },
+    ]);
+
+    const contract: ContractSchema = {
+      service: "order-service",
+      endpoint: "GET /orders/:id",
+      version: "1.0.0",
+      fields,
+    };
+    expect(toTypeScript(contract)).toContain('status: "pending" | "paid";');
+    expect(toZod(contract)).toContain('status: z.enum(["pending", "paid"]),');
+  });
 });

@@ -13,6 +13,8 @@ export interface JsonSchemaNode {
   $ref?: string;
   type?: string | string[];
   nullable?: boolean;
+  enum?: unknown[];
+  format?: string;
   properties?: Record<string, JsonSchemaNode>;
   required?: string[];
   items?: JsonSchemaNode;
@@ -109,9 +111,19 @@ function convertProperty(
     }
   }
 
-  const { type, nullable, resolvedSchema } = normalizeType(schema);
+  const { type, nullable: baseNullable, resolvedSchema } = normalizeType(schema);
+  const rawEnum = Array.isArray(resolvedSchema.enum) ? resolvedSchema.enum : undefined;
+  const nullable = baseNullable || Boolean(rawEnum?.includes(null));
+  const enumValues = rawEnum?.filter(
+    (v): v is string | number | boolean =>
+      typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+  );
   const field: SchemaField = { name, type, required };
   if (nullable) field.nullable = true;
+  if (enumValues && enumValues.length > 0) field.enum = enumValues;
+  if (typeof resolvedSchema.format === "string" && resolvedSchema.format.trim()) {
+    field.format = resolvedSchema.format.trim();
+  }
 
   if (type === "object" && resolvedSchema.properties) {
     const reqSet = new Set(resolvedSchema.required || []);
@@ -230,7 +242,9 @@ function toPascalCase(str: string): string {
 
 function fieldToTsType(field: SchemaField, indent = "  "): string {
   let base: string;
-  if (field.type === "object") {
+  if (field.enum && field.enum.length > 0) {
+    base = field.enum.map((v) => JSON.stringify(v)).join(" | ");
+  } else if (field.type === "object") {
     if (field.children && field.children.length > 0) {
       const lines = field.children.map((child) => {
         const opt = child.required ? "" : "?";
@@ -272,7 +286,15 @@ export function toTypeScript(
 
 function fieldToZodExpr(field: SchemaField, indent = "  "): string {
   let expr: string;
-  if (field.type === "object") {
+  if (field.enum && field.enum.length > 0) {
+    if (field.enum.every((v): v is string => typeof v === "string")) {
+      expr = `z.enum([${field.enum.map((v) => JSON.stringify(v)).join(", ")}])`;
+    } else if (field.enum.length === 1) {
+      expr = `z.literal(${JSON.stringify(field.enum[0])})`;
+    } else {
+      expr = `z.union([${field.enum.map((v) => `z.literal(${JSON.stringify(v)})`).join(", ")}])`;
+    }
+  } else if (field.type === "object") {
     if (field.children && field.children.length > 0) {
       const lines = field.children.map(
         (child) => `${indent}  ${child.name}: ${fieldToZodExpr(child, indent + "  ")},`

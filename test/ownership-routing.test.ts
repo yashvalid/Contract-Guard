@@ -9,7 +9,11 @@ import {
   resolveNotificationRoutes,
   type NotificationJobData,
 } from "../src/workers/notificationWorker.js";
-import { formatPullRequestComment } from "../ci/check-contracts.js";
+import {
+  formatPullRequestComment,
+  postPullRequestComment,
+  PR_COMMENT_MARKER,
+} from "../ci/check-contracts.js";
 import type { ContractSchema, DiffResult } from "../src/types.js";
 
 const mockRegisterService = vi.fn();
@@ -230,12 +234,66 @@ describe("GitHub PR Comment Formatting", () => {
     };
 
     const markdown = formatPullRequestComment([{ contract, diffResult }], true);
+    expect(markdown).toContain(PR_COMMENT_MARKER);
     expect(markdown).toContain("FAIL (Breaking Changes)");
     expect(markdown).toContain(
       "`checkout-service` (Checkout Team · #checkout-alerts · checkout@acme.com)"
     );
     expect(markdown).toContain("### Suggested Migration Steps (Expand & Contract)");
     expect(markdown).toContain("Expand: keep 'email'");
+  });
+
+  it("updates existing sticky PR comment via PATCH instead of creating duplicates", async () => {
+    const prevToken = process.env.GITHUB_TOKEN;
+    const prevRepo = process.env.GITHUB_REPOSITORY;
+    const prevPr = process.env.GITHUB_PR_NUMBER;
+    process.env.GITHUB_TOKEN = "ghp_test";
+    process.env.GITHUB_REPOSITORY = "acme/repo";
+    process.env.GITHUB_PR_NUMBER = "42";
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ id: 999, body: `${PR_COMMENT_MARKER}\nold report` }]),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 999 }), { status: 200 }));
+
+    try {
+      await postPullRequestComment(
+        [
+          {
+            contract: {
+              service: "user-service",
+              endpoint: "GET /users/:id",
+              version: "2.0.0",
+              fields: [],
+            },
+            diffResult: {
+              service: "user-service",
+              endpoint: "GET /users/:id",
+              fromVersion: "1.0.0",
+              toVersion: "2.0.0",
+              verdict: "pass",
+              changes: [],
+            },
+          },
+        ],
+        false
+      );
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const [patchUrl, patchInit] = fetchSpy.mock.calls[1];
+      expect(String(patchUrl)).toBe("https://api.github.com/repos/acme/repo/issues/comments/999");
+      expect(patchInit?.method).toBe("PATCH");
+    } finally {
+      process.env.GITHUB_TOKEN = prevToken;
+      process.env.GITHUB_REPOSITORY = prevRepo;
+      process.env.GITHUB_PR_NUMBER = prevPr;
+      vi.restoreAllMocks();
+    }
   });
 });
 

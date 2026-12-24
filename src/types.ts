@@ -2,11 +2,15 @@ export type FieldType = "string" | "number" | "boolean" | "object" | "array" | "
 
 export type InteractionType = "http_response" | "http_request" | "event";
 
+export type FieldEnumValue = string | number | boolean;
+
 export interface SchemaField {
   name: string;
   type: FieldType;
   required: boolean;
   nullable?: boolean;
+  enum?: FieldEnumValue[];
+  format?: string;
   children?: SchemaField[];
   items?: SchemaField;
 }
@@ -36,7 +40,10 @@ export type ChangeKind =
   | "required_removed"
   | "required_added"
   | "nullable_added"
-  | "nullable_removed";
+  | "nullable_removed"
+  | "enum_value_removed"
+  | "enum_value_added"
+  | "format_changed";
 
 export type ChangeSeverity = "breaking" | "non_breaking" | "additive";
 

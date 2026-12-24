@@ -374,4 +374,106 @@ describe("Diff Engine", () => {
     expect(result.verdict).toBe("pass");
     expect(result.changes[0].severity).toBe("non_breaking");
   });
+
+  it("matches consumer usage across OpenAPI brace, Express colon, and methodless endpoint formats", () => {
+    const openApiV1: ContractSchema = {
+      ...baseSchema,
+      endpoint: "GET /users/{id}",
+    };
+    const openApiV2: ContractSchema = {
+      ...openApiV1,
+      version: "2.0.0",
+      fields: baseSchema.fields.filter((f) => f.name !== "email"),
+    };
+
+    const consumers: ConsumerUsage[] = [
+      {
+        consumerService: "express-consumer",
+        producerService: "user-service",
+        endpoint: "GET /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+      {
+        consumerService: "methodless-consumer",
+        producerService: "user-service",
+        endpoint: "/users/:userId",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+      {
+        consumerService: "wrong-method-consumer",
+        producerService: "user-service",
+        endpoint: "POST /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+    ];
+
+    const result = diffContracts(openApiV1, openApiV2, consumers);
+    expect(result.verdict).toBe("fail");
+    expect(result.changes[0].affectedConsumers.sort()).toEqual([
+      "express-consumer",
+      "methodless-consumer",
+    ]);
+  });
+
+  it("detects direction-aware enum and format breaking changes", () => {
+    const reqV1: ContractSchema = {
+      service: "order-service",
+      endpoint: "POST /orders",
+      interactionType: "http_request",
+      version: "1.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid"] },
+      ],
+    };
+    const reqV2: ContractSchema = {
+      ...reqV1,
+      version: "2.0.0",
+      fields: [{ name: "status", type: "string", required: true, enum: ["paid"] }],
+    };
+
+    const reqDiff = diffContracts(reqV1, reqV2, []);
+    expect(reqDiff.verdict).toBe("fail");
+    expect(reqDiff.changes[0].kind).toBe("enum_value_removed");
+    expect(reqDiff.changes[0].severity).toBe("breaking");
+
+    const resV1: ContractSchema = {
+      service: "order-service",
+      endpoint: "GET /orders/:id",
+      interactionType: "http_response",
+      version: "1.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid"] },
+        { name: "createdAt", type: "string", required: true, format: "date-time" },
+      ],
+    };
+    const resV2: ContractSchema = {
+      ...resV1,
+      version: "2.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid", "refunded"] },
+        { name: "createdAt", type: "string", required: true, format: "date" },
+      ],
+    };
+
+    const consumers: ConsumerUsage[] = [
+      {
+        consumerService: "billing-service",
+        producerService: "order-service",
+        endpoint: "GET /orders/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["status", "createdAt"],
+      },
+    ];
+
+    const resDiff = diffContracts(resV1, resV2, consumers);
+    expect(resDiff.verdict).toBe("fail");
+    expect(resDiff.changes.map((c) => c.kind).sort()).toEqual([
+      "enum_value_added",
+      "format_changed",
+    ]);
+    expect(resDiff.changes.every((c) => c.severity === "breaking")).toBe(true);
+  });
 });
