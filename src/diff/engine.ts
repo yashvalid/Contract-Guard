@@ -209,3 +209,42 @@ export function diffContracts(
     verdict,
   };
 }
+
+export function buildExpandContractSteps(changes: DiffChange[] = []): string[] {
+  const breaking = changes.filter((c) => c.severity === "breaking");
+  if (breaking.length === 0) return [];
+
+  const steps: string[] = [];
+  for (const change of breaking) {
+    const consumers =
+      change.affectedConsumers.length > 0
+        ? change.affectedConsumers.join(", ")
+        : "downstream consumers";
+
+    switch (change.kind) {
+      case "field_removed":
+        steps.push(
+          `Expand: keep '${change.path}' alongside any replacement field while migrating ${consumers}; Contract: remove '${change.path}' once active usage drops to zero.`
+        );
+        break;
+      case "type_changed":
+        steps.push(
+          `Expand: introduce a new field (e.g. '${change.path}V2') with the target type while continuing to serve '${change.path}' for ${consumers}; Contract: drop '${change.path}' after consumers migrate.`
+        );
+        break;
+      case "required_removed":
+      case "nullable_added":
+        steps.push(
+          `Expand: update ${consumers} to handle missing or null values for '${change.path}' before relaxing the producer guarantee.`
+        );
+        break;
+      case "required_added":
+      case "nullable_removed":
+        steps.push(
+          `Expand: accept '${change.path}' as optional/nullable with a server-side default while updating ${consumers} to always send it; Contract: enforce the stricter requirement once all callers comply.`
+        );
+        break;
+    }
+  }
+  return steps;
+}
