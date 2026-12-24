@@ -374,4 +374,47 @@ describe("Diff Engine", () => {
     expect(result.verdict).toBe("pass");
     expect(result.changes[0].severity).toBe("non_breaking");
   });
+
+  it("matches consumer usage across OpenAPI brace, Express colon, and methodless endpoint formats", () => {
+    const openApiV1: ContractSchema = {
+      ...baseSchema,
+      endpoint: "GET /users/{id}",
+    };
+    const openApiV2: ContractSchema = {
+      ...openApiV1,
+      version: "2.0.0",
+      fields: baseSchema.fields.filter((f) => f.name !== "email"),
+    };
+
+    const consumers: ConsumerUsage[] = [
+      {
+        consumerService: "express-consumer",
+        producerService: "user-service",
+        endpoint: "GET /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+      {
+        consumerService: "methodless-consumer",
+        producerService: "user-service",
+        endpoint: "/users/:userId",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+      {
+        consumerService: "wrong-method-consumer",
+        producerService: "user-service",
+        endpoint: "POST /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["email"],
+      },
+    ];
+
+    const result = diffContracts(openApiV1, openApiV2, consumers);
+    expect(result.verdict).toBe("fail");
+    expect(result.changes[0].affectedConsumers.sort()).toEqual([
+      "express-consumer",
+      "methodless-consumer",
+    ]);
+  });
 });

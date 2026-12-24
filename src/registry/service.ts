@@ -1,4 +1,5 @@
 import { pool } from "../db/index.js";
+import { endpointsMatch } from "../diff/engine.js";
 import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
 import { matchEndpointPath } from "../mock/generator.js";
 import type {
@@ -165,10 +166,32 @@ export async function getLatestContract(
   query += ` ORDER BY c.created_at DESC LIMIT 1`;
 
   const res = await pool.query<{ schema: ContractSchema | string }>(query, params);
-  if (res.rows.length === 0) return null;
-  return typeof res.rows[0].schema === "string"
-    ? (JSON.parse(res.rows[0].schema) as ContractSchema)
-    : res.rows[0].schema;
+  if (res.rows.length > 0) {
+    return typeof res.rows[0].schema === "string"
+      ? (JSON.parse(res.rows[0].schema) as ContractSchema)
+      : res.rows[0].schema;
+  }
+
+  // Fallback to canonical endpoint match (e.g. GET /users/{id} vs GET /users/:id vs /users/:id)
+  const fallbackParams: unknown[] = [userId, serviceName];
+  let fallbackQuery = `SELECT c.endpoint, c.schema FROM contracts c
+     JOIN services s ON c.service_id = s.id
+     WHERE s.user_id = $1 AND s.name = $2`;
+  if (interactionType) {
+    fallbackParams.push(interactionType);
+    fallbackQuery += ` AND c.interaction_type = $${fallbackParams.length}`;
+  }
+  fallbackQuery += ` ORDER BY c.created_at DESC`;
+
+  const fallbackRes = await pool.query<{ endpoint: string; schema: ContractSchema | string }>(
+    fallbackQuery,
+    fallbackParams
+  );
+  const matched = fallbackRes.rows.find((row) => endpointsMatch(row.endpoint, endpoint));
+  if (!matched) return null;
+  return typeof matched.schema === "string"
+    ? (JSON.parse(matched.schema) as ContractSchema)
+    : matched.schema;
 }
 
 export async function getContractForMock(

@@ -1,10 +1,48 @@
 import { flattenSchema } from "./flatten.js";
+import { parseContractEndpoint } from "../mock/generator.js";
 import type {
   ConsumerUsage,
   ContractSchema,
   DiffChange,
   DiffResult,
 } from "../types.js";
+
+function isParamSegment(seg: string): boolean {
+  return (seg.startsWith(":") && seg.length > 1) || (seg.startsWith("{") && seg.endsWith("}") && seg.length > 2);
+}
+
+/**
+ * Matches two contract/consumer endpoints across formatting variants:
+ * e.g. "GET /users/{id}", "GET /users/:id", and "/users/:id".
+ */
+export function endpointsMatch(a: string, b: string): boolean {
+  const trimA = (a || "").trim();
+  const trimB = (b || "").trim();
+  if (!trimA || !trimB) return false;
+  if (trimA === trimB) return true;
+
+  // Non-HTTP event topics (no "/" and no HTTP method prefix) require exact match
+  if (!trimA.includes("/") && !trimB.includes("/")) return false;
+
+  const parsedA = parseContractEndpoint(trimA);
+  const parsedB = parseContractEndpoint(trimB);
+
+  if (parsedA.method && parsedB.method && parsedA.method !== parsedB.method) {
+    return false;
+  }
+
+  if (parsedA.path === parsedB.path) return true;
+
+  const segsA = parsedA.path.split("/").filter(Boolean);
+  const segsB = parsedB.path.split("/").filter(Boolean);
+  if (segsA.length !== segsB.length) return false;
+
+  return segsA.every((segA, i) => {
+    const segB = segsB[i];
+    if (segA === segB) return true;
+    return isParamSegment(segA) || isParamSegment(segB);
+  });
+}
 
 export function normalizeFieldPath(fieldPath: string): string {
   if (!fieldPath) return "";
@@ -59,7 +97,7 @@ export function diffContracts(
   const relevantConsumers = consumers.filter(
     (c) =>
       c.producerService === newSchema.service &&
-      c.endpoint === newSchema.endpoint &&
+      endpointsMatch(c.endpoint, newSchema.endpoint) &&
       (!c.interactionType || c.interactionType === interactionType)
   );
 

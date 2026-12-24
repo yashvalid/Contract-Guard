@@ -1,5 +1,5 @@
 import { flattenSchema } from "./flatten.js";
-import { getAffectedConsumers } from "./engine.js";
+import { endpointsMatch, getAffectedConsumers } from "./engine.js";
 import type { ConsumerUsage, ContractSchema, FieldType, InteractionType } from "../types.js";
 
 export interface UnusedFieldEntry {
@@ -69,7 +69,10 @@ export function analyzeUnusedFields(
       "http_response";
 
     const relevantConsumers = consumers.filter(
-      (c) => c.producerService === service && c.endpoint === endpoint
+      (c) =>
+        c.producerService === service &&
+        endpointsMatch(c.endpoint, endpoint) &&
+        (!c.interactionType || c.interactionType === interactionType)
     );
 
     const flat = flattenSchema(schema.fields || []);
