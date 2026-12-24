@@ -1,5 +1,6 @@
 import { pool } from "../db/index.js";
 import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
+import { matchEndpointPath } from "../mock/generator.js";
 import type {
   ConsumerUsage,
   ContractSchema,
@@ -168,6 +169,73 @@ export async function getLatestContract(
   return typeof res.rows[0].schema === "string"
     ? (JSON.parse(res.rows[0].schema) as ContractSchema)
     : res.rows[0].schema;
+}
+
+export async function getContractForMock(
+  userId: string,
+  serviceName: string,
+  endpointOrPath: string,
+  options: {
+    version?: string;
+    interactionType?: InteractionType;
+    method?: string;
+  } = {}
+): Promise<ContractSchema | null> {
+  const parseSchema = (raw: ContractSchema | string): ContractSchema =>
+    typeof raw === "string" ? (JSON.parse(raw) as ContractSchema) : raw;
+
+  const exactParams: unknown[] = [userId, serviceName, endpointOrPath];
+  let exactQuery = `SELECT c.schema FROM contracts c
+     JOIN services s ON c.service_id = s.id
+     WHERE s.user_id = $1 AND s.name = $2 AND c.endpoint = $3`;
+
+  if (options.version) {
+    exactParams.push(options.version);
+    exactQuery += ` AND c.version = $${exactParams.length}`;
+  }
+  if (options.interactionType) {
+    exactParams.push(options.interactionType);
+    exactQuery += ` AND c.interaction_type = $${exactParams.length}`;
+  }
+  exactQuery += ` ORDER BY c.created_at DESC LIMIT 1`;
+
+  const exactRes = await pool.query<{ schema: ContractSchema | string }>(exactQuery, exactParams);
+  if (exactRes.rows.length > 0) {
+    return parseSchema(exactRes.rows[0].schema);
+  }
+
+  const listParams: unknown[] = [userId, serviceName];
+  let listQuery = `SELECT c.endpoint, c.schema FROM contracts c
+     JOIN services s ON c.service_id = s.id
+     WHERE s.user_id = $1 AND s.name = $2`;
+
+  if (options.version) {
+    listParams.push(options.version);
+    listQuery += ` AND c.version = $${listParams.length}`;
+  }
+  if (options.interactionType) {
+    listParams.push(options.interactionType);
+    listQuery += ` AND c.interaction_type = $${listParams.length}`;
+  }
+  listQuery += ` ORDER BY c.created_at DESC`;
+
+  const listRes = await pool.query<{ endpoint: string; schema: ContractSchema | string }>(
+    listQuery,
+    listParams
+  );
+
+  if (options.method) {
+    const methodMatch = listRes.rows.find((row) =>
+      matchEndpointPath(row.endpoint, endpointOrPath, options.method)
+    );
+    return methodMatch ? parseSchema(methodMatch.schema) : null;
+  }
+
+  const preferred =
+    listRes.rows.find((row) => matchEndpointPath(row.endpoint, endpointOrPath, "GET")) ||
+    listRes.rows.find((row) => matchEndpointPath(row.endpoint, endpointOrPath));
+
+  return preferred ? parseSchema(preferred.schema) : null;
 }
 
 export function pruneStaleFields(
