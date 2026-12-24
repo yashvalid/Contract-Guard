@@ -4,6 +4,7 @@ import {
   registerService,
   publishContract,
   getLatestContract,
+  getContractForMock,
   reportConsumerUsage,
   getConsumerUsageForProducer,
   listConsumerUsage,
@@ -17,6 +18,7 @@ import {
   getUnusedFieldsReport,
 } from "../registry/service.js";
 import { diffContracts } from "../diff/engine.js";
+import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { enqueueNotificationJob } from "../workers/notificationWorker.js";
 import type { ContractSchema, SchemaField } from "../types.js";
@@ -459,6 +461,121 @@ contractRouter.post("/simulate", async (req, res) => {
         repoUrl: repoMap.get(name) || null,
       })),
     });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const mockRequestSchema = z.object({
+  service: z.string().min(1),
+  endpoint: z.string().min(1),
+  version: z.string().min(1).optional(),
+  interactionType: z.enum(["http_response", "http_request", "event"]).optional(),
+  includeOptional: z.boolean().optional(),
+  nullifyNullable: z.boolean().optional(),
+  arrayLength: z.number().int().min(0).max(20).optional(),
+});
+
+// POST /mock (generate realistic sample JSON payload for a registered contract)
+contractRouter.post("/mock", async (req, res) => {
+  try {
+    const parse = mockRequestSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid mock request body", details: parse.error.format() });
+      return;
+    }
+
+    const {
+      service,
+      endpoint,
+      version,
+      interactionType,
+      includeOptional,
+      nullifyNullable,
+      arrayLength,
+    } = parse.data;
+
+    const contract = await getContractForMock(req.user!.id, service, endpoint, {
+      version,
+      interactionType,
+    });
+    if (!contract) {
+      res.status(404).json({
+        error: `No contract found for ${service} (${endpoint}${version ? ` v${version}` : ""}).`,
+      });
+      return;
+    }
+
+    const payload = generateMockPayload(contract.fields, {
+      includeOptional,
+      nullifyNullable,
+      arrayLength,
+    });
+
+    res.status(200).json({
+      service: contract.service,
+      endpoint: contract.endpoint,
+      version: contract.version,
+      interactionType: contract.interactionType || "http_response",
+      payload,
+    });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// GET /mock/:service/* (drop-in mock server endpoint returning generated sample JSON)
+contractRouter.get("/mock/:service/*", async (req, res) => {
+  try {
+    const service = req.params.service;
+    const rawWildcard = (req.params as Record<string, string | string[] | undefined>)[0];
+    const wildcard = Array.isArray(rawWildcard) ? rawWildcard.join("/") : rawWildcard || "";
+    const requestPath = `/${wildcard}`;
+    const version =
+      typeof req.query.version === "string" && req.query.version.trim()
+        ? req.query.version.trim()
+        : undefined;
+    const rawInteraction =
+      typeof req.query.interactionType === "string" ? req.query.interactionType : undefined;
+    const interactionType =
+      rawInteraction === "http_response" ||
+      rawInteraction === "http_request" ||
+      rawInteraction === "event"
+        ? rawInteraction
+        : undefined;
+    const method =
+      typeof req.query.method === "string" && req.query.method.trim()
+        ? req.query.method.trim().toUpperCase()
+        : undefined;
+
+    const contract = await getContractForMock(req.user!.id, service, requestPath, {
+      version,
+      interactionType,
+      method,
+    });
+    if (!contract) {
+      res.status(404).json({
+        error: `No contract found for ${service} (${requestPath}${version ? ` v${version}` : ""}).`,
+      });
+      return;
+    }
+
+    const includeOptional = req.query.includeOptional !== "false";
+    const nullifyNullable = req.query.nullifyNullable === "true";
+    const parsedArrayLength =
+      typeof req.query.arrayLength === "string" ? Number.parseInt(req.query.arrayLength, 10) : NaN;
+    const arrayLength = Number.isNaN(parsedArrayLength) ? undefined : parsedArrayLength;
+
+    const payload = generateMockPayload(contract.fields, {
+      includeOptional,
+      nullifyNullable,
+      arrayLength,
+    });
+
+    res.setHeader("X-ContractGuard-Mock", "true");
+    res.setHeader("X-ContractGuard-Version", contract.version);
+    res.setHeader("X-ContractGuard-Endpoint", contract.endpoint);
+    res.status(200).json(payload);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }
