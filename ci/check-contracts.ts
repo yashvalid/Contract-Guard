@@ -1,14 +1,26 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import type { ContractSchema, DiffResult } from "../src/types.js";
+import type { ContractSchema, DiffResult, ServiceOwnership } from "../src/types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-interface CheckRunItem {
+export interface CheckRunItem {
   contract: ContractSchema;
   diffResult: DiffResult;
+}
+
+function formatConsumerOwner(
+  consumerName: string,
+  ownerMap: Map<string, ServiceOwnership>
+): string {
+  const owner = ownerMap.get(consumerName);
+  if (!owner) return `\`${consumerName}\``;
+  const meta = [owner.ownerTeam, owner.slackChannel, owner.contactEmail].filter(Boolean);
+  return meta.length > 0
+    ? `\`${consumerName}\` (${meta.join(" · ")})`
+    : `\`${consumerName}\``;
 }
 
 function errorMessage(err: unknown): string {
@@ -114,10 +126,24 @@ async function runCiCheck(): Promise<void> {
           console.log(`  [${badge}] ${change.path}`);
           console.log(`     Detail: ${change.detail}`);
           if (change.affectedConsumers && change.affectedConsumers.length > 0) {
-            console.log(
-              `     Affected Consumers: ${change.affectedConsumers.join(", ")}`
+            const ownerMap = new Map(
+              (diffResult.affectedConsumerDetails || []).map((d) => [d.service, d])
             );
+            const formatted = change.affectedConsumers.map((name) => {
+              const owner = ownerMap.get(name);
+              const meta = [owner?.ownerTeam, owner?.slackChannel, owner?.contactEmail].filter(
+                Boolean
+              );
+              return meta.length > 0 ? `${name} (${meta.join(" · ")})` : name;
+            });
+            console.log(`     Affected Consumers: ${formatted.join(", ")}`);
           }
+        }
+      }
+      if (diffResult.migrationSteps && diffResult.migrationSteps.length > 0) {
+        console.log(`Suggested Migration Steps (Expand & Contract):`);
+        for (const step of diffResult.migrationSteps) {
+          console.log(`  - ${step}`);
         }
       }
     } catch (err) {
@@ -168,6 +194,57 @@ async function runCiCheck(): Promise<void> {
   process.exit(0);
 }
 
+export function formatPullRequestComment(
+  results: CheckRunItem[],
+  hasFailures: boolean
+): string {
+  const lines = [
+    `## ContractGuard Check: ${hasFailures ? "FAIL (Breaking Changes)" : "PASS"}`,
+    "",
+    "| Service | Endpoint | Version | Verdict | Breaking Details |",
+    "| :--- | :--- | :--- | :---: | :--- |",
+  ];
+
+  const allMigrationSteps: string[] = [];
+
+  for (const { contract, diffResult } of results) {
+    const ownerMap = new Map(
+      (diffResult.affectedConsumerDetails || []).map((d) => [d.service, d])
+    );
+    const breaking = (diffResult.changes || []).filter((c) => c.severity === "breaking");
+    const detail =
+      breaking.length > 0
+        ? breaking
+            .map((c) => {
+              const consumers = c.affectedConsumers?.length
+                ? `: ${c.affectedConsumers.map((name) => formatConsumerOwner(name, ownerMap)).join(", ")}`
+                : "";
+              return `\`${c.path}\` (${c.kind}${consumers})`;
+            })
+            .join("<br>")
+        : "No breaking changes";
+
+    lines.push(
+      `| \`${contract.service}\` | \`${contract.endpoint}\` | \`${diffResult.fromVersion || "none"} -> ${contract.version}\` | **${diffResult.verdict.toUpperCase()}** | ${detail} |`
+    );
+
+    for (const step of diffResult.migrationSteps || []) {
+      if (!allMigrationSteps.includes(step)) {
+        allMigrationSteps.push(step);
+      }
+    }
+  }
+
+  if (allMigrationSteps.length > 0) {
+    lines.push("", "### Suggested Migration Steps (Expand & Contract)");
+    for (const step of allMigrationSteps) {
+      lines.push(`- ${step}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 async function postPullRequestComment(
   results: CheckRunItem[],
   hasFailures: boolean
@@ -179,31 +256,7 @@ async function postPullRequestComment(
 
   if (!token || !repo || !prNumber || results.length === 0) return;
 
-  const lines = [
-    `## ContractGuard Check: ${hasFailures ? "FAIL (Breaking Changes)" : "PASS"}`,
-    "",
-    "| Service | Endpoint | Version | Verdict | Breaking Details |",
-    "| :--- | :--- | :--- | :---: | :--- |",
-  ];
-
-  for (const { contract, diffResult } of results) {
-    const breaking = (diffResult.changes || []).filter((c) => c.severity === "breaking");
-    const detail =
-      breaking.length > 0
-        ? breaking
-            .map(
-              (c) =>
-                `\`${c.path}\` (${c.kind}${
-                  c.affectedConsumers?.length ? `: ${c.affectedConsumers.join(", ")}` : ""
-                })`
-            )
-            .join("<br>")
-        : "No breaking changes";
-
-    lines.push(
-      `| \`${contract.service}\` | \`${contract.endpoint}\` | \`${diffResult.fromVersion || "none"} -> ${contract.version}\` | **${diffResult.verdict.toUpperCase()}** | ${detail} |`
-    );
-  }
+  const body = formatPullRequestComment(results, hasFailures);
 
   try {
     const res = await fetch(
@@ -216,7 +269,7 @@ async function postPullRequestComment(
           "Content-Type": "application/json",
           "User-Agent": "ContractGuard-CI",
         },
-        body: JSON.stringify({ body: lines.join("\n") }),
+        body: JSON.stringify({ body }),
       }
     );
     if (res.ok) {
@@ -229,4 +282,7 @@ async function postPullRequestComment(
   }
 }
 
-void runCiCheck();
+const isMain = Boolean(process.argv[1]) && /check-contracts\.(ts|js)$/.test(process.argv[1]);
+if (isMain) {
+  void runCiCheck();
+}

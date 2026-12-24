@@ -17,11 +17,12 @@ import {
   getConsumersMatrix,
   getUnusedFieldsReport,
 } from "../registry/service.js";
-import { diffContracts } from "../diff/engine.js";
+import { buildExpandContractSteps, diffContracts } from "../diff/engine.js";
 import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
+import { assertSafeWebhookUrl } from "../security/webhook.js";
 import { enqueueNotificationJob } from "../workers/notificationWorker.js";
-import type { ContractSchema, SchemaField } from "../types.js";
+import type { ContractSchema, SchemaField, ServiceOwnership } from "../types.js";
 
 export const contractRouter = Router();
 
@@ -39,6 +40,10 @@ const schemaFieldZod: z.ZodType<SchemaField> = z.lazy(() =>
 const serviceSchema = z.object({
   name: z.string().min(1),
   repoUrl: z.string().url().optional().or(z.literal("")),
+  ownerTeam: z.string().max(120).optional().or(z.literal("")),
+  contactEmail: z.string().email().optional().or(z.literal("")),
+  slackWebhookUrl: z.string().url().optional().or(z.literal("")),
+  slackChannel: z.string().max(120).optional().or(z.literal("")),
 });
 
 const contractPublishSchema = z.object({
@@ -78,7 +83,23 @@ contractRouter.post("/services", async (req, res) => {
       res.status(400).json({ error: "Invalid request body", details: parse.error.format() });
       return;
     }
-    const service = await registerService(req.user!.id, parse.data.name, parse.data.repoUrl);
+    const { name, repoUrl, ownerTeam, contactEmail, slackWebhookUrl, slackChannel } = parse.data;
+    if (slackWebhookUrl && slackWebhookUrl.trim()) {
+      try {
+        await assertSafeWebhookUrl(slackWebhookUrl, {
+          resolveDns: process.env.NODE_ENV !== "test",
+        });
+      } catch (err) {
+        res.status(400).json({ error: errorMessage(err) });
+        return;
+      }
+    }
+    const service = await registerService(req.user!.id, name, repoUrl, {
+      ownerTeam,
+      contactEmail,
+      slackWebhookUrl,
+      slackChannel,
+    });
     res.status(201).json(service);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
@@ -219,6 +240,28 @@ contractRouter.post("/check", async (req, res) => {
     };
 
     const diffResult = diffContracts(oldSchema, newSchema, consumers);
+    const affectedConsumers = Array.from(
+      new Set(diffResult.changes.flatMap((c) => c.affectedConsumers))
+    );
+    const services = await listServices(req.user!.id);
+    const serviceMap = new Map(services.map((s) => [s.name, s]));
+
+    const affectedConsumerDetails: ServiceOwnership[] = affectedConsumers.map((name) => {
+      const svc = serviceMap.get(name);
+      return {
+        service: name,
+        ownerTeam: svc?.owner_team ?? null,
+        contactEmail: svc?.contact_email ?? null,
+        slackChannel: svc?.slack_channel ?? null,
+        repoUrl: svc?.repo_url ?? null,
+      };
+    });
+    const migrationSteps = buildExpandContractSteps(diffResult.changes);
+    const enrichedDiffResult = {
+      ...diffResult,
+      ...(affectedConsumerDetails.length > 0 ? { affectedConsumerDetails } : {}),
+      ...(migrationSteps.length > 0 ? { migrationSteps } : {}),
+    };
 
     await recordCheck(
       req.user!.id,
@@ -226,24 +269,33 @@ contractRouter.post("/check", async (req, res) => {
       endpoint,
       oldSchema?.version || null,
       newVersion,
-      diffResult.verdict,
-      diffResult,
+      enrichedDiffResult.verdict,
+      enrichedDiffResult,
       triggeredBy
     );
 
-    if (diffResult.verdict === "fail") {
-      const affectedConsumers = Array.from(
-        new Set(diffResult.changes.flatMap((c) => c.affectedConsumers))
-      );
+    if (enrichedDiffResult.verdict === "fail") {
+      const consumerTargets = affectedConsumers.map((name) => {
+        const svc = serviceMap.get(name);
+        return {
+          service: name,
+          ownerTeam: svc?.owner_team ?? null,
+          contactEmail: svc?.contact_email ?? null,
+          slackWebhookUrl: svc?.slack_webhook_url ?? null,
+          slackChannel: svc?.slack_channel ?? null,
+        };
+      });
       await enqueueNotificationJob({
-        diffResult,
+        diffResult: enrichedDiffResult,
         affectedConsumers,
+        consumerTargets,
+        migrationSteps,
         triggeredBy,
         webhookUrl: req.user!.alertWebhookUrl || undefined,
       });
     }
 
-    res.json(diffResult);
+    res.json(enrichedDiffResult);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }
@@ -431,7 +483,7 @@ contractRouter.post("/simulate", async (req, res) => {
     const oldSchema = await getLatestContract(req.user!.id, service, endpoint);
     const consumers = await getConsumerUsageForProducer(req.user!.id, service);
     const services = await listServices(req.user!.id);
-    const repoMap = new Map(services.map((s) => [s.name, s.repo_url || null]));
+    const serviceMap = new Map(services.map((s) => [s.name, s]));
 
     const actualInteractionType =
       interactionType || oldSchema?.interactionType || "http_response";
@@ -452,14 +504,22 @@ contractRouter.post("/simulate", async (req, res) => {
           .flatMap((c) => c.affectedConsumers)
       )
     );
+    const migrationSteps = buildExpandContractSteps(diffResult.changes);
 
     res.status(200).json({
       ...diffResult,
       dryRun: true,
-      impactedServices: impactedNames.map((name) => ({
-        name,
-        repoUrl: repoMap.get(name) || null,
-      })),
+      migrationSteps,
+      impactedServices: impactedNames.map((name) => {
+        const svc = serviceMap.get(name);
+        return {
+          name,
+          repoUrl: svc?.repo_url || null,
+          ownerTeam: svc?.owner_team || null,
+          contactEmail: svc?.contact_email || null,
+          slackChannel: svc?.slack_channel || null,
+        };
+      }),
     });
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });

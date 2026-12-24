@@ -9,14 +9,39 @@ import type {
   SchemaField,
 } from "../types.js";
 
+export interface ServiceOwnershipInput {
+  ownerTeam?: string;
+  contactEmail?: string;
+  slackWebhookUrl?: string;
+  slackChannel?: string;
+}
+
 export interface ServiceRecord {
   id: string;
   user_id: string;
   name: string;
   repo_url: string | null;
+  owner_team: string | null;
+  contact_email: string | null;
+  slack_webhook_url: string | null;
+  slack_channel: string | null;
+  ownerTeam?: string | null;
+  contactEmail?: string | null;
+  slackWebhookUrl?: string | null;
+  slackChannel?: string | null;
   created_at: Date | string;
   contract_count?: number;
   consumer_count?: number;
+}
+
+function withOwnershipAliases(row: ServiceRecord): ServiceRecord {
+  return {
+    ...row,
+    ownerTeam: row.owner_team ?? null,
+    contactEmail: row.contact_email ?? null,
+    slackWebhookUrl: row.slack_webhook_url ?? null,
+    slackChannel: row.slack_channel ?? null,
+  };
 }
 
 export interface ContractRecord {
@@ -57,16 +82,41 @@ interface ConsumerUsageRow {
 export async function registerService(
   userId: string,
   name: string,
-  repoUrl?: string
+  repoUrl?: string,
+  ownership?: ServiceOwnershipInput
 ): Promise<ServiceRecord> {
+  const hasRepo = repoUrl !== undefined;
+  const hasOwnerTeam = ownership?.ownerTeam !== undefined;
+  const hasContactEmail = ownership?.contactEmail !== undefined;
+  const hasSlackWebhook = ownership?.slackWebhookUrl !== undefined;
+  const hasSlackChannel = ownership?.slackChannel !== undefined;
+
   const res = await pool.query<ServiceRecord>(
-    `INSERT INTO services (user_id, name, repo_url)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (user_id, name) DO UPDATE SET repo_url = COALESCE(EXCLUDED.repo_url, services.repo_url)
+    `INSERT INTO services (user_id, name, repo_url, owner_team, contact_email, slack_webhook_url, slack_channel)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (user_id, name) DO UPDATE SET
+       repo_url = CASE WHEN $8 THEN EXCLUDED.repo_url ELSE services.repo_url END,
+       owner_team = CASE WHEN $9 THEN EXCLUDED.owner_team ELSE services.owner_team END,
+       contact_email = CASE WHEN $10 THEN EXCLUDED.contact_email ELSE services.contact_email END,
+       slack_webhook_url = CASE WHEN $11 THEN EXCLUDED.slack_webhook_url ELSE services.slack_webhook_url END,
+       slack_channel = CASE WHEN $12 THEN EXCLUDED.slack_channel ELSE services.slack_channel END
      RETURNING *`,
-    [userId, name, repoUrl || null]
+    [
+      userId,
+      name,
+      repoUrl?.trim() || null,
+      ownership?.ownerTeam?.trim() || null,
+      ownership?.contactEmail?.trim() || null,
+      ownership?.slackWebhookUrl?.trim() || null,
+      ownership?.slackChannel?.trim() || null,
+      hasRepo,
+      hasOwnerTeam,
+      hasContactEmail,
+      hasSlackWebhook,
+      hasSlackChannel,
+    ]
   );
-  return res.rows[0];
+  return withOwnershipAliases(res.rows[0]);
 }
 
 export async function publishContract(
@@ -410,7 +460,7 @@ export async function listServices(userId: string): Promise<ServiceRecord[]> {
      ORDER BY s.name ASC`,
     [userId]
   );
-  return res.rows;
+  return res.rows.map(withOwnershipAliases);
 }
 
 export async function getContractHistory(
@@ -467,7 +517,14 @@ export async function getRecentChecks(
 }
 
 export async function getServiceGraph(userId: string): Promise<{
-  nodes: { id: string; repoUrl: string | null; contractCount: number }[];
+  nodes: {
+    id: string;
+    repoUrl: string | null;
+    ownerTeam: string | null;
+    contactEmail: string | null;
+    slackChannel: string | null;
+    contractCount: number;
+  }[];
   edges: {
     source: string;
     target: string;
@@ -491,6 +548,9 @@ export async function getServiceGraph(userId: string): Promise<{
   const nodes = services.map((s) => ({
     id: s.name,
     repoUrl: s.repo_url,
+    ownerTeam: s.owner_team ?? null,
+    contactEmail: s.contact_email ?? null,
+    slackChannel: s.slack_channel ?? null,
     contractCount: countMap.get(s.name) || 0,
   }));
 

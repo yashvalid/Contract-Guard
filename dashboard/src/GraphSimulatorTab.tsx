@@ -22,6 +22,9 @@ const FIELD_TYPES: FieldType[] = ["string", "number", "boolean", "object", "arra
 interface GraphNode {
   id: string;
   repoUrl?: string | null;
+  ownerTeam?: string | null;
+  contactEmail?: string | null;
+  slackChannel?: string | null;
   contractCount?: number;
 }
 
@@ -43,7 +46,14 @@ interface SimFieldItem {
 interface SimResult {
   verdict: "pass" | "fail";
   changes?: DiffChange[];
-  impactedServices?: { name: string; repoUrl?: string | null }[];
+  migrationSteps?: string[];
+  impactedServices?: {
+    name: string;
+    repoUrl?: string | null;
+    ownerTeam?: string | null;
+    contactEmail?: string | null;
+    slackChannel?: string | null;
+  }[];
 }
 
 interface GraphSimulatorTabProps {
@@ -434,6 +444,25 @@ export default function GraphSimulatorTab({
                 <p className="mt-0.5 text-xs text-slate-500">
                   {selectedNodeInfo.contractCount || 0} published endpoint(s)
                 </p>
+                {(selectedNodeInfo.ownerTeam ||
+                  selectedNodeInfo.slackChannel ||
+                  selectedNodeInfo.contactEmail) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {selectedNodeInfo.ownerTeam && (
+                      <span className="rounded bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700 ring-1 ring-indigo-200">
+                        {selectedNodeInfo.ownerTeam}
+                      </span>
+                    )}
+                    {selectedNodeInfo.slackChannel && (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-slate-600">
+                        {selectedNodeInfo.slackChannel}
+                      </span>
+                    )}
+                    {selectedNodeInfo.contactEmail && (
+                      <span className="text-slate-500">{selectedNodeInfo.contactEmail}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -659,24 +688,47 @@ export default function GraphSimulatorTab({
 
                   {simResult.impactedServices && simResult.impactedServices.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {simResult.impactedServices.map((svc) => (
-                        <span
-                          key={svc.name}
-                          className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-1 font-mono text-xs font-medium text-rose-800 ring-1 ring-rose-200"
-                        >
-                          {svc.name}
-                          {svc.repoUrl && (
-                            <a
-                              href={svc.repoUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-rose-600 hover:text-rose-800"
-                            >
-                              <ExternalLink size={11} />
-                            </a>
-                          )}
-                        </span>
-                      ))}
+                      {simResult.impactedServices.map((svc) => {
+                        const meta = [svc.ownerTeam, svc.slackChannel, svc.contactEmail].filter(
+                          Boolean
+                        );
+                        return (
+                          <span
+                            key={svc.name}
+                            className="inline-flex flex-wrap items-center gap-1 rounded-md bg-rose-50 px-2 py-1 font-mono text-xs font-medium text-rose-800 ring-1 ring-rose-200"
+                          >
+                            <span>{svc.name}</span>
+                            {meta.length > 0 && (
+                              <span className="font-sans text-[11px] font-normal text-rose-600">
+                                ({meta.join(" · ")})
+                              </span>
+                            )}
+                            {svc.repoUrl && (
+                              <a
+                                href={svc.repoUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-rose-600 hover:text-rose-800"
+                              >
+                                <ExternalLink size={11} />
+                              </a>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {simResult.migrationSteps && simResult.migrationSteps.length > 0 && (
+                    <div className="rounded-md border border-indigo-200 bg-indigo-50/60 p-3">
+                      <div className="mb-1 text-[11px] font-semibold tracking-wider text-indigo-700 uppercase">
+                        Suggested Migration (Expand & Contract)
+                      </div>
+                      <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
+                        {simResult.migrationSteps.map((step, idx) => (
+                          <li key={idx}>{step}</li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 

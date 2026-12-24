@@ -48,6 +48,14 @@ export interface DiffChange {
   detail: string;
 }
 
+export interface ServiceOwnership {
+  service: string;
+  ownerTeam: string | null;
+  contactEmail: string | null;
+  slackChannel: string | null;
+  repoUrl?: string | null;
+}
+
 export interface DiffResult {
   service: string;
   endpoint: string;
@@ -55,6 +63,8 @@ export interface DiffResult {
   toVersion: string;
   changes: DiffChange[];
   verdict: "pass" | "fail";
+  affectedConsumerDetails?: ServiceOwnership[];
+  migrationSteps?: string[];
 }
 
 export interface User {

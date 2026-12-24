@@ -26,11 +26,19 @@ CREATE TABLE IF NOT EXISTS services (
   user_id UUID REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   repo_url TEXT,
+  owner_team TEXT,
+  contact_email TEXT,
+  slack_webhook_url TEXT,
+  slack_channel TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Migration for existing services table: add user_id column if missing
+-- Migration for existing services table: add user_id and ownership columns if missing
 ALTER TABLE services ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS owner_team TEXT;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS contact_email TEXT;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS slack_webhook_url TEXT;
+ALTER TABLE services ADD COLUMN IF NOT EXISTS slack_channel TEXT;
 
 -- Drop old global unique constraint on name if present
 DO $$

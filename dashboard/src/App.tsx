@@ -471,6 +471,10 @@ export default function App() {
   // Form States - Register Service
   const [regName, setRegName] = useState("");
   const [regRepoUrl, setRegRepoUrl] = useState("");
+  const [regOwnerTeam, setRegOwnerTeam] = useState("");
+  const [regContactEmail, setRegContactEmail] = useState("");
+  const [regSlackChannel, setRegSlackChannel] = useState("");
+  const [regSlackWebhookUrl, setRegSlackWebhookUrl] = useState("");
 
   // Form States - Publish Contract
   const [pubService, setPubService] = useState("");
@@ -987,6 +991,16 @@ export default function App() {
   }, [selectedService, isLiveConnected, currentUser]);
 
   // Handlers for API submissions
+  function openServiceModal(service?: ServiceItem) {
+    setRegName(service?.name || "");
+    setRegRepoUrl(service?.repo_url || "");
+    setRegOwnerTeam(service?.ownerTeam ?? service?.owner_team ?? "");
+    setRegContactEmail(service?.contactEmail ?? service?.contact_email ?? "");
+    setRegSlackChannel(service?.slackChannel ?? service?.slack_channel ?? "");
+    setRegSlackWebhookUrl(service?.slackWebhookUrl ?? service?.slack_webhook_url ?? "");
+    setShowRegisterModal(true);
+  }
+
   async function handleRegisterService(e: React.FormEvent) {
     e.preventDefault();
     if (!regName.trim()) return;
@@ -994,17 +1008,28 @@ export default function App() {
       const res = await apiFetch("/api/services", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: regName.trim(), repoUrl: regRepoUrl.trim() }),
+        body: JSON.stringify({
+          name: regName.trim(),
+          repoUrl: regRepoUrl.trim(),
+          ownerTeam: regOwnerTeam.trim(),
+          contactEmail: regContactEmail.trim(),
+          slackChannel: regSlackChannel.trim(),
+          slackWebhookUrl: regSlackWebhookUrl.trim(),
+        }),
       });
       const data = await res.json();
       if (res.ok) {
-        showToast(`Registered service "${data.name}".`, "success");
+        showToast(`Saved service "${data.name}".`, "success");
         setShowRegisterModal(false);
         setRegName("");
         setRegRepoUrl("");
+        setRegOwnerTeam("");
+        setRegContactEmail("");
+        setRegSlackChannel("");
+        setRegSlackWebhookUrl("");
         fetchData();
       } else {
-        showToast(data.error || "Failed to register service.", "danger");
+        showToast(data.error || "Failed to save service.", "danger");
       }
     } catch (err) {
       showToast(`Network error: ${errorMessage(err)}`, "danger");
@@ -1798,7 +1823,7 @@ npm run ci:check`}
               <button
                 type="button"
                 data-tour="register-service-btn"
-                onClick={() => setShowRegisterModal(true)}
+                onClick={() => openServiceModal()}
                 className="cg-btn-primary px-2.5 py-1.5 text-xs"
               >
                 <Plus size={14} />
@@ -2017,7 +2042,7 @@ npm run ci:check`}
 
                 <button
                   type="button"
-                  onClick={() => setShowRegisterModal(true)}
+                  onClick={() => openServiceModal()}
                   className="cg-btn-primary"
                 >
                   <Plus size={14} />
@@ -2050,7 +2075,7 @@ npm run ci:check`}
                 <div className="mt-6 flex flex-wrap justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setShowRegisterModal(true)}
+                    onClick={() => openServiceModal()}
                     className="cg-btn-primary"
                   >
                     <Plus size={14} />
@@ -2077,16 +2102,33 @@ npm run ci:check`}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {filteredServices.map((service) => (
+                {filteredServices.map((service) => {
+                  const ownerTeam = service.ownerTeam ?? service.owner_team;
+                  const contactEmail = service.contactEmail ?? service.contact_email;
+                  const slackChannel = service.slackChannel ?? service.slack_channel;
+                  const hasWebhook = Boolean(
+                    service.slackWebhookUrl ?? service.slack_webhook_url
+                  );
+                  return (
                   <div key={service.id} className="cg-card cg-card-hover flex flex-col p-5">
-                    <div className="mb-4 flex items-start gap-3">
+                    <div className="mb-3 flex items-start gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
                         <Server size={17} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="truncate text-sm font-semibold text-slate-900">
-                          {service.name}
-                        </h3>
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                            {service.name}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => openServiceModal(service)}
+                            title="Edit ownership & alerts"
+                            className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            <SlidersHorizontal size={13} />
+                          </button>
+                        </div>
                         {service.repo_url ? (
                           <a
                             href={service.repo_url}
@@ -2104,6 +2146,30 @@ npm run ci:check`}
                         )}
                       </div>
                     </div>
+
+                    {(ownerTeam || slackChannel || contactEmail || hasWebhook) && (
+                      <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {ownerTeam && (
+                          <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700">
+                            {ownerTeam}
+                          </span>
+                        )}
+                        {slackChannel && (
+                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600">
+                            {slackChannel}
+                          </span>
+                        )}
+                        {contactEmail && (
+                          <span className="truncate text-slate-500">{contactEmail}</span>
+                        )}
+                        {hasWebhook && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
+                            <Bell size={10} />
+                            Webhook
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="mb-4 grid grid-cols-2 gap-3 rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-2.5">
                       <div>
@@ -2150,7 +2216,8 @@ npm run ci:check`}
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2734,14 +2801,43 @@ npm run ci:check`}
                                                   <span className="text-xs font-medium text-slate-500">
                                                     Affected:
                                                   </span>
-                                                  {change.affectedConsumers.map((c, i) => (
-                                                    <span
-                                                      key={i}
-                                                      className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-xs font-medium text-rose-700"
-                                                    >
-                                                      {c}
-                                                    </span>
-                                                  ))}
+                                                  {change.affectedConsumers.map((c, i) => {
+                                                    const detail =
+                                                      chk.diff_result?.affectedConsumerDetails?.find(
+                                                        (d) => d.service === c
+                                                      );
+                                                    const svc = services.find((s) => s.name === c);
+                                                    const ownerTeam =
+                                                      detail?.ownerTeam ??
+                                                      svc?.ownerTeam ??
+                                                      svc?.owner_team;
+                                                    const slackChannel =
+                                                      detail?.slackChannel ??
+                                                      svc?.slackChannel ??
+                                                      svc?.slack_channel;
+                                                    const contactEmail =
+                                                      detail?.contactEmail ??
+                                                      svc?.contactEmail ??
+                                                      svc?.contact_email;
+                                                    const meta = [
+                                                      ownerTeam,
+                                                      slackChannel,
+                                                      contactEmail,
+                                                    ].filter(Boolean);
+                                                    return (
+                                                      <span
+                                                        key={i}
+                                                        className="inline-flex flex-wrap items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-xs font-medium text-rose-700"
+                                                      >
+                                                        <span>{c}</span>
+                                                        {meta.length > 0 && (
+                                                          <span className="font-sans text-[11px] font-normal text-rose-600">
+                                                            ({meta.join(" · ")})
+                                                          </span>
+                                                        )}
+                                                      </span>
+                                                    );
+                                                  })}
                                                 </div>
                                               )}
                                             </div>
@@ -2751,6 +2847,20 @@ npm run ci:check`}
                                           </div>
                                         );
                                       })}
+
+                                      {chk.diff_result?.migrationSteps &&
+                                        chk.diff_result.migrationSteps.length > 0 && (
+                                          <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5">
+                                            <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-indigo-700 uppercase">
+                                              Suggested Migration (Expand & Contract)
+                                            </div>
+                                            <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
+                                              {chk.diff_result.migrationSteps.map((step, idx) => (
+                                                <li key={idx}>{step}</li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        )}
                                     </div>
                                   )}
                                 </td>
@@ -2791,8 +2901,8 @@ npm run ci:check`}
       <Modal
         open={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
-        title="Add Service"
-        subtitle="Add a service to your workspace."
+        title="Service & Ownership"
+        subtitle="Register or update a service's ownership and alert routing."
         icon={Server}
       >
         <form onSubmit={handleRegisterService} className="space-y-4">
@@ -2819,6 +2929,54 @@ npm run ci:check`}
             />
           </div>
 
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="cg-label">Owner Team</label>
+              <input
+                type="text"
+                placeholder="e.g. Checkout Platform"
+                value={regOwnerTeam}
+                onChange={(e) => setRegOwnerTeam(e.target.value)}
+                className="cg-input"
+              />
+            </div>
+
+            <div>
+              <label className="cg-label">Contact Email</label>
+              <input
+                type="email"
+                placeholder="team@company.com"
+                value={regContactEmail}
+                onChange={(e) => setRegContactEmail(e.target.value)}
+                className="cg-input"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="cg-label">Slack Channel</label>
+              <input
+                type="text"
+                placeholder="#checkout-alerts"
+                value={regSlackChannel}
+                onChange={(e) => setRegSlackChannel(e.target.value)}
+                className="cg-input font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="cg-label">Team Webhook URL</label>
+              <input
+                type="url"
+                placeholder="https://hooks.slack.com/services/..."
+                value={regSlackWebhookUrl}
+                onChange={(e) => setRegSlackWebhookUrl(e.target.value)}
+                className="cg-input"
+              />
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -2828,7 +2986,7 @@ npm run ci:check`}
               Cancel
             </button>
             <button type="submit" className="cg-btn-primary">
-              Register Service
+              Save Service
             </button>
           </div>
         </form>
@@ -3597,7 +3755,7 @@ npm run ci:check`}
         currentUser={currentUser}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onOpenRegisterService={() => setShowRegisterModal(true)}
+        onOpenRegisterService={() => openServiceModal()}
         onOpenPublishContract={() => {
           if (selectedService) setPubService(selectedService);
           setShowPublishModal(true);
