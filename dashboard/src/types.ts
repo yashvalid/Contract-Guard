@@ -34,10 +34,26 @@ export interface DashboardUser {
   createdAt?: string;
 }
 
+export interface ServiceOwnership {
+  service: string;
+  ownerTeam: string | null;
+  contactEmail: string | null;
+  slackChannel: string | null;
+  repoUrl?: string | null;
+}
+
 export interface ServiceItem {
   id: string;
   name: string;
   repo_url?: string | null;
+  owner_team?: string | null;
+  contact_email?: string | null;
+  slack_webhook_url?: string | null;
+  slack_channel?: string | null;
+  ownerTeam?: string | null;
+  contactEmail?: string | null;
+  slackWebhookUrl?: string | null;
+  slackChannel?: string | null;
   contract_count?: number;
   contractCount?: number;
   consumer_count?: number;
@@ -92,6 +108,8 @@ export interface CheckItem {
     verdict?: "pass" | "fail";
     fromVersion?: string;
     toVersion?: string;
+    affectedConsumerDetails?: ServiceOwnership[];
+    migrationSteps?: string[];
   };
   triggered_by?: string | null;
   created_at?: string;
