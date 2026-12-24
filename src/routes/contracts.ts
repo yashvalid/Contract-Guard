@@ -18,6 +18,7 @@ import {
   getUnusedFieldsReport,
 } from "../registry/service.js";
 import { buildExpandContractSteps, diffContracts } from "../diff/engine.js";
+import { extractFromHar } from "../extract/har.js";
 import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
@@ -716,5 +717,85 @@ contractRouter.get("/mock/:service/*", async (req, res) => {
     res.status(200).json(payload);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const harIngestSchema = z.object({
+  har: z.record(z.any()),
+  service: z.string().min(1).optional(),
+  consumerService: z.string().min(1).optional(),
+  version: z.string().min(1).optional(),
+  environment: z.string().min(1).max(40).optional(),
+  hostToService: z.record(z.string().min(1)).optional(),
+  publish: z.boolean().optional(),
+});
+
+// POST /ingest/har (zero-code HAR 1.2 traffic ingestion for polyglot/frontend teams)
+contractRouter.post("/ingest/har", async (req, res) => {
+  try {
+    const parse = harIngestSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid HAR ingest payload", details: parse.error.format() });
+      return;
+    }
+
+    const { har, service, consumerService, version, environment, hostToService, publish } =
+      parse.data;
+    const { contracts, consumerUsage } = extractFromHar(har, {
+      service,
+      consumerService,
+      version,
+      environment,
+      hostToService,
+    });
+
+    if (contracts.length === 0) {
+      res.status(400).json({
+        error: "No JSON API contracts could be inferred from the provided HAR capture.",
+      });
+      return;
+    }
+
+    let savedContracts = 0;
+    let savedUsage = 0;
+    if (publish) {
+      for (const c of contracts) {
+        await publishContract(
+          req.user!.id,
+          c.service,
+          c.endpoint,
+          c.interactionType || "http_response",
+          c.version,
+          c.fields,
+          { rootType: c.rootType, environment: c.environment }
+        );
+        savedContracts += 1;
+      }
+      for (const u of consumerUsage) {
+        await reportConsumerUsage(
+          req.user!.id,
+          u.consumerService,
+          u.producerService,
+          u.endpoint,
+          u.interactionType || "http_response",
+          u.fieldsUsed,
+          req.user!.consumerTtlDays || 30,
+          u.environment
+        );
+        savedUsage += 1;
+      }
+    }
+
+    res.status(publish ? 201 : 200).json({
+      count: contracts.length,
+      savedCount: savedContracts,
+      consumerUsageCount: consumerUsage.length,
+      savedUsageCount: savedUsage,
+      published: Boolean(publish),
+      contracts,
+      consumerUsage,
+    });
+  } catch (err) {
+    res.status(400).json({ error: errorMessage(err) });
   }
 });
