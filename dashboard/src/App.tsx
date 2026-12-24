@@ -48,6 +48,7 @@ import FeatureChecklist from "./FeatureChecklist.tsx";
 import InsightsTab from "./InsightsTab.tsx";
 import GraphSimulatorTab from "./GraphSimulatorTab.tsx";
 import OverviewTab from "./OverviewTab.tsx";
+import CommandPalette from "./components/CommandPalette.tsx";
 import {
   BrandMark,
   Modal,
@@ -203,6 +204,18 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  useEffect(() => {
+    if (!currentUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCommandPalette((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [currentUser]);
+
   // Modal Visibility States
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -214,6 +227,7 @@ export default function App() {
   const [mockLoading, setMockLoading] = useState(false);
   const [mockError, setMockError] = useState("");
   const [copiedMock, setCopiedMock] = useState(false);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showChecklist, setShowChecklist] = useState(false);
 
   // GitHub OAuth & Repo Import States
@@ -1625,6 +1639,19 @@ npm run ci:check`}
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                onClick={() => setShowCommandPalette(true)}
+                title="Quick search (Ctrl+K / Cmd+K)"
+                className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 lg:inline-flex"
+              >
+                <Search size={13} />
+                <span>Jump to...</span>
+                <kbd className="rounded border border-slate-200 bg-white px-1 py-0.2 font-mono text-[10px] text-slate-400">
+                  ⌘K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
                 data-tour="register-service-btn"
                 onClick={() => openServiceModal()}
                 className="cg-btn-primary px-2.5 py-1.5 text-xs"
@@ -2615,22 +2642,67 @@ npm run ci:check`}
                                     <div className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
                                       Changes
                                     </div>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        const link = `${window.location.origin}${buildDashboardPath({
-                                          tab: "checks",
-                                          checkId: chk.id,
-                                        })}`;
-                                        navigator.clipboard.writeText(link);
-                                        showToast("Check link copied.", "success");
-                                      }}
-                                      className="cg-btn-ghost px-2 py-1 text-xs"
-                                    >
-                                      <Link2 size={12} />
-                                      Copy Link
-                                    </button>
+                                    <div className="flex items-center gap-1.5">
+                                      {isFail && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            const breaking = (chk.diff_result?.changes || []).filter(
+                                              (c) => c.severity === "breaking"
+                                            );
+                                            const details = chk.diff_result?.affectedConsumerDetails || [];
+                                            const affected = Array.from(
+                                              new Set(breaking.flatMap((c) => c.affectedConsumers || []))
+                                            ).map((name) => {
+                                              const d = details.find((x) => x.service === name);
+                                              const svc = services.find((s) => s.name === name);
+                                              const meta = [
+                                                d?.ownerTeam ?? svc?.ownerTeam ?? svc?.owner_team,
+                                                d?.slackChannel ?? svc?.slackChannel ?? svc?.slack_channel,
+                                                d?.contactEmail ?? svc?.contactEmail ?? svc?.contact_email,
+                                              ].filter(Boolean);
+                                              return meta.length ? `${name} (${meta.join(" · ")})` : name;
+                                            });
+                                            const link = `${window.location.origin}${buildDashboardPath({
+                                              tab: "checks",
+                                              checkId: chk.id,
+                                            })}`;
+                                            const lines = [
+                                              `Breaking contract change on ${chk.service_name || chk.service_id} (${chk.endpoint}, ${chk.from_version || "none"} -> ${chk.to_version})`,
+                                              ...(affected.length ? [`Impacted: ${affected.join(", ")}`] : []),
+                                              ...breaking.map((c) => `- ${c.path}: ${c.detail}`),
+                                              ...(chk.diff_result?.migrationSteps?.length
+                                                ? ["Migration:", ...chk.diff_result.migrationSteps.map((s) => `- ${s}`)]
+                                                : []),
+                                              `Inspect diff: ${link}`,
+                                            ];
+                                            navigator.clipboard.writeText(lines.join("\n"));
+                                            showToast("Team alert summary copied.", "success");
+                                          }}
+                                          className="cg-btn-ghost px-2 py-1 text-xs"
+                                        >
+                                          <Copy size={12} />
+                                          Copy Team Ping
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const link = `${window.location.origin}${buildDashboardPath({
+                                            tab: "checks",
+                                            checkId: chk.id,
+                                          })}`;
+                                          navigator.clipboard.writeText(link);
+                                          showToast("Check link copied.", "success");
+                                        }}
+                                        className="cg-btn-ghost px-2 py-1 text-xs"
+                                      >
+                                        <Link2 size={12} />
+                                        Copy Link
+                                      </button>
+                                    </div>
                                   </div>
 
                                   {chk.diff_result.changes.length === 0 ? (
@@ -2755,6 +2827,9 @@ npm run ci:check`}
             services={services}
             showToast={showToast}
             onContractsImported={fetchData}
+            onSimulateEndpoint={(service, endpoint) =>
+              navigateTo({ tab: "graph", service, endpoint })
+            }
           />
         )}
 
@@ -3611,6 +3686,29 @@ npm run ci:check`}
           </div>
         </div>
       </Modal>
+
+      <CommandPalette
+        open={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        services={services}
+        checks={checks}
+        onNavigate={(route) => navigateTo(route)}
+        onAddService={() => openServiceModal()}
+        onPublishContract={() => {
+          if (selectedService) setPubService(selectedService);
+          setShowPublishModal(true);
+        }}
+        onAddConsumer={() => setShowConsumerModal(true)}
+        onRunCheck={() => {
+          if (selectedService) setChkService(selectedService);
+          setShowCheckModal(true);
+        }}
+        onImportGitHub={() => {
+          setShowGitHubModal(true);
+          if (githubStatus.connected) fetchGitHubRepos();
+        }}
+        onCopyApiKey={copyApiKey}
+      />
 
       {/* INTERACTIVE GUIDE & SPOTLIGHT */}
       <FeatureChecklist

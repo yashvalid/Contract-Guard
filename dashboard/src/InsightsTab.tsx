@@ -10,6 +10,7 @@ import {
   X,
   FileJson,
   Sparkles,
+  Share2,
 } from "lucide-react";
 import type { ServiceItem, ToastType } from "./types.ts";
 
@@ -50,6 +51,7 @@ interface InsightsTabProps {
   services: ServiceItem[];
   showToast: (message: string, type?: ToastType) => void;
   onContractsImported?: () => void;
+  onSimulateEndpoint?: (service: string, endpoint: string) => void;
 }
 
 function errorMessage(err: unknown): string {
@@ -94,6 +96,7 @@ export default function InsightsTab({
   services,
   showToast,
   onContractsImported,
+  onSimulateEndpoint,
 }: InsightsTabProps) {
   const [report, setReport] = useState<UnusedFieldsReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -342,6 +345,16 @@ export default function InsightsTab({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {onSimulateEndpoint && (
+                      <button
+                        type="button"
+                        onClick={() => onSimulateEndpoint(ep.service, ep.endpoint)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Share2 size={13} />
+                        Simulate
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openExport(ep.service, ep.endpoint, "typescript")}
