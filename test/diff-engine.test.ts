@@ -417,4 +417,63 @@ describe("Diff Engine", () => {
       "methodless-consumer",
     ]);
   });
+
+  it("detects direction-aware enum and format breaking changes", () => {
+    const reqV1: ContractSchema = {
+      service: "order-service",
+      endpoint: "POST /orders",
+      interactionType: "http_request",
+      version: "1.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid"] },
+      ],
+    };
+    const reqV2: ContractSchema = {
+      ...reqV1,
+      version: "2.0.0",
+      fields: [{ name: "status", type: "string", required: true, enum: ["paid"] }],
+    };
+
+    const reqDiff = diffContracts(reqV1, reqV2, []);
+    expect(reqDiff.verdict).toBe("fail");
+    expect(reqDiff.changes[0].kind).toBe("enum_value_removed");
+    expect(reqDiff.changes[0].severity).toBe("breaking");
+
+    const resV1: ContractSchema = {
+      service: "order-service",
+      endpoint: "GET /orders/:id",
+      interactionType: "http_response",
+      version: "1.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid"] },
+        { name: "createdAt", type: "string", required: true, format: "date-time" },
+      ],
+    };
+    const resV2: ContractSchema = {
+      ...resV1,
+      version: "2.0.0",
+      fields: [
+        { name: "status", type: "string", required: true, enum: ["pending", "paid", "refunded"] },
+        { name: "createdAt", type: "string", required: true, format: "date" },
+      ],
+    };
+
+    const consumers: ConsumerUsage[] = [
+      {
+        consumerService: "billing-service",
+        producerService: "order-service",
+        endpoint: "GET /orders/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["status", "createdAt"],
+      },
+    ];
+
+    const resDiff = diffContracts(resV1, resV2, consumers);
+    expect(resDiff.verdict).toBe("fail");
+    expect(resDiff.changes.map((c) => c.kind).sort()).toEqual([
+      "enum_value_added",
+      "format_changed",
+    ]);
+    expect(resDiff.changes.every((c) => c.severity === "breaking")).toBe(true);
+  });
 });

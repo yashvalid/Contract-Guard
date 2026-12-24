@@ -211,6 +211,75 @@ export function diffContracts(
         });
       }
     }
+
+    if (oldField.type === newField.type) {
+      const oldFormat = oldField.format || undefined;
+      const newFormat = newField.format || undefined;
+      if (oldFormat !== newFormat) {
+        const isBreakingFormat = isInboundRequest
+          ? Boolean(newFormat)
+          : Boolean(oldFormat) && affectedConsumers.length > 0;
+        changes.push({
+          path,
+          kind: "format_changed",
+          severity: isBreakingFormat ? "breaking" : "non_breaking",
+          affectedConsumers,
+          detail: `Field '${path}' format changed from '${oldFormat || "none"}' to '${newFormat || "none"}'.`,
+        });
+      }
+
+      const oldEnum = oldField.enum || [];
+      const newEnum = newField.enum || [];
+      if (oldEnum.length > 0 && newEnum.length > 0) {
+        const oldSet = new Set(oldEnum);
+        const newSet = new Set(newEnum);
+        const removed = oldEnum.filter((v) => !newSet.has(v));
+        const added = newEnum.filter((v) => !oldSet.has(v));
+
+        if (removed.length > 0) {
+          changes.push({
+            path,
+            kind: "enum_value_removed",
+            severity: isInboundRequest ? "breaking" : "non_breaking",
+            affectedConsumers,
+            detail: `Enum values [${removed.map((v) => JSON.stringify(v)).join(", ")}] removed from '${path}'.`,
+          });
+        }
+        if (added.length > 0) {
+          changes.push({
+            path,
+            kind: "enum_value_added",
+            severity: isInboundRequest
+              ? "additive"
+              : affectedConsumers.length > 0
+                ? "breaking"
+                : "non_breaking",
+            affectedConsumers,
+            detail: `Enum values [${added.map((v) => JSON.stringify(v)).join(", ")}] added to '${path}'.`,
+          });
+        }
+      } else if (oldEnum.length === 0 && newEnum.length > 0) {
+        changes.push({
+          path,
+          kind: "enum_value_removed",
+          severity: isInboundRequest ? "breaking" : "non_breaking",
+          affectedConsumers,
+          detail: `Field '${path}' restricted to enum [${newEnum.map((v) => JSON.stringify(v)).join(", ")}].`,
+        });
+      } else if (oldEnum.length > 0 && newEnum.length === 0) {
+        changes.push({
+          path,
+          kind: "enum_value_added",
+          severity: isInboundRequest
+            ? "additive"
+            : affectedConsumers.length > 0
+              ? "breaking"
+              : "non_breaking",
+          affectedConsumers,
+          detail: `Enum constraint removed from '${path}' (arbitrary ${newField.type} values now allowed).`,
+        });
+      }
+    }
   }
 
   for (const [path, newField] of newFlat.entries()) {
@@ -280,6 +349,21 @@ export function buildExpandContractSteps(changes: DiffChange[] = []): string[] {
       case "nullable_removed":
         steps.push(
           `Expand: accept '${change.path}' as optional/nullable with a server-side default while updating ${consumers} to always send it; Contract: enforce the stricter requirement once all callers comply.`
+        );
+        break;
+      case "enum_value_added":
+        steps.push(
+          `Expand: update ${consumers} to gracefully handle unknown/new enum values on '${change.path}' before emitting the new variant.`
+        );
+        break;
+      case "enum_value_removed":
+        steps.push(
+          `Expand: continue accepting legacy enum values on '${change.path}' while migrating ${consumers}; Contract: reject legacy values once callers stop sending them.`
+        );
+        break;
+      case "format_changed":
+        steps.push(
+          `Expand: expose the new format under a new field or version while keeping '${change.path}' compatible for ${consumers}; Contract: remove the old format after migration.`
         );
         break;
     }
