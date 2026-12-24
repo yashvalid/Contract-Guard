@@ -29,12 +29,14 @@ function inferFieldFromValues(
     };
   }
 
-  const primaryType = detectValueType(nonNullValues[0]);
+  const observedTypes = Array.from(new Set(nonNullValues.map(detectValueType)));
+  const primaryType = observedTypes[0];
   const field: SchemaField = {
     name,
     type: primaryType,
     required,
     ...(hasNull ? { nullable: true } : {}),
+    ...(observedTypes.length > 1 ? { unionTypes: observedTypes } : {}),
   };
 
   if (primaryType === "object") {
@@ -94,18 +96,28 @@ export function inferFieldsFromSamples(samples: unknown): SchemaField[] {
   return fields;
 }
 
-export function inferFieldsFromPayload(payload: unknown): SchemaField[] {
+export function inferContractShapeFromPayload(payload: unknown): {
+  rootType: "object" | "array";
+  fields: SchemaField[];
+} {
   if (Array.isArray(payload)) {
     const itemObjects = payload.filter(
       (s): s is Record<string, unknown> =>
         typeof s === "object" && s !== null && !Array.isArray(s)
     );
-    if (itemObjects.length > 0) {
-      return inferFieldsFromSamples(itemObjects);
-    }
-    return [];
+    return {
+      rootType: "array",
+      fields: itemObjects.length > 0 ? inferFieldsFromSamples(itemObjects) : [],
+    };
   }
-  return inferFieldsFromSamples([payload]);
+  return {
+    rootType: "object",
+    fields: inferFieldsFromSamples([payload]),
+  };
+}
+
+export function inferFieldsFromPayload(payload: unknown): SchemaField[] {
+  return inferContractShapeFromPayload(payload).fields;
 }
 
 /**

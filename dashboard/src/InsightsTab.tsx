@@ -108,6 +108,7 @@ export default function InsightsTab({
   const [importFormat, setImportFormat] = useState("openapi");
   const [importSpec, setImportSpec] = useState("");
   const [importService, setImportService] = useState("");
+  const [importConsumerService, setImportConsumerService] = useState("");
   const [importEndpoint, setImportEndpoint] = useState("");
   const [importVersion, setImportVersion] = useState("1.0.0");
   const [importInteraction, setImportInteraction] = useState("http_response");
@@ -153,19 +154,29 @@ export default function InsightsTab({
 
     setImporting(true);
     try {
-      const body: Record<string, unknown> = {
-        format: importFormat,
-        spec: parsed,
-        version: importVersion || "1.0.0",
-        publish: true,
-      };
-      if (importService.trim()) body.service = importService.trim();
-      if (importFormat === "json_schema") {
-        body.endpoint = importEndpoint.trim();
-        body.interactionType = importInteraction;
-      }
+      const isHar = importFormat === "har";
+      const body: Record<string, unknown> = isHar
+        ? {
+            har: parsed,
+            version: importVersion || "1.0.0",
+            publish: true,
+            ...(importService.trim() ? { service: importService.trim() } : {}),
+            ...(importConsumerService.trim()
+              ? { consumerService: importConsumerService.trim() }
+              : {}),
+          }
+        : {
+            format: importFormat,
+            spec: parsed,
+            version: importVersion || "1.0.0",
+            publish: true,
+            ...(importService.trim() ? { service: importService.trim() } : {}),
+            ...(importFormat === "json_schema"
+              ? { endpoint: importEndpoint.trim(), interactionType: importInteraction }
+              : {}),
+          };
 
-      const res = await apiFetch("/api/contracts/import", {
+      const res = await apiFetch(isHar ? "/api/ingest/har" : "/api/contracts/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -173,9 +184,13 @@ export default function InsightsTab({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
 
-      showToast(`Imported & published ${data.savedCount} contract(s).`, "success");
+      const usageNote = data.savedUsageCount
+        ? ` and ${data.savedUsageCount} consumer link(s)`
+        : "";
+      showToast(`Imported & published ${data.savedCount} contract(s)${usageNote}.`, "success");
       setShowImport(false);
       setImportSpec("");
+      setImportConsumerService("");
       await fetchReport();
       if (onContractsImported) onContractsImported();
     } catch (err) {
@@ -443,10 +458,10 @@ export default function InsightsTab({
                 </div>
                 <div>
                   <h3 className="text-base font-semibold text-slate-900">
-                    Import OpenAPI or JSON Schema
+                    Import OpenAPI, JSON Schema, or HAR Traffic
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Automatically convert and publish contracts without hand-writing fields.
+                    Convert specs or browser/E2E HAR captures into published contracts automatically.
                   </p>
                 </div>
               </div>
@@ -484,6 +499,17 @@ export default function InsightsTab({
                   >
                     JSON Schema
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportFormat("har")}
+                    className={`rounded-md px-3 py-1.5 font-medium ${
+                      importFormat === "har"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    HAR Traffic
+                  </button>
                 </div>
 
                 {importFormat === "openapi" && (
@@ -500,7 +526,7 @@ export default function InsightsTab({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Service Name {importFormat === "openapi" ? "(optional override)" : "*"}
+                    Service Name {importFormat === "json_schema" ? "*" : "(optional override)"}
                   </label>
                   <input
                     type="text"
@@ -555,9 +581,28 @@ export default function InsightsTab({
                 </div>
               )}
 
+              {importFormat === "har" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Consumer Service (optional — records traffic as consumer usage)
+                  </label>
+                  <input
+                    type="text"
+                    value={importConsumerService}
+                    onChange={(e) => setImportConsumerService(e.target.value)}
+                    placeholder="e.g. web-frontend or mobile-app"
+                    className="cg-input font-mono text-xs"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  {importFormat === "openapi" ? "OpenAPI JSON *" : "JSON Schema *"}
+                  {importFormat === "openapi"
+                    ? "OpenAPI JSON *"
+                    : importFormat === "har"
+                      ? "HAR 1.2 JSON *"
+                      : "JSON Schema *"}
                 </label>
                 <textarea
                   required

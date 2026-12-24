@@ -4,6 +4,7 @@ export interface MockGeneratorOptions {
   includeOptional?: boolean;
   nullifyNullable?: boolean;
   arrayLength?: number;
+  rootType?: "object" | "array";
 }
 
 const MAX_DEPTH = 10;
@@ -200,8 +201,24 @@ function buildObject(
 
 export function generateMockPayload(
   fields: SchemaField[],
+  options: MockGeneratorOptions & { rootType: "array" }
+): Record<string, unknown>[];
+export function generateMockPayload(
+  fields: SchemaField[],
+  options?: MockGeneratorOptions & { rootType?: "object" }
+): Record<string, unknown>;
+export function generateMockPayload(
+  fields: SchemaField[],
+  options?: MockGeneratorOptions
+): Record<string, unknown> | Record<string, unknown>[];
+export function generateMockPayload(
+  fields: SchemaField[],
   options: MockGeneratorOptions = {}
-): Record<string, unknown> {
+): Record<string, unknown> | Record<string, unknown>[] {
+  if (options.rootType === "array") {
+    const count = Math.max(0, Math.min(20, options.arrayLength ?? 1));
+    return Array.from({ length: count }, () => buildObject(fields || [], options, 0));
+  }
   return buildObject(fields || [], options, 0);
 }
 

@@ -18,6 +18,7 @@ import {
   getUnusedFieldsReport,
 } from "../registry/service.js";
 import { buildExpandContractSteps, diffContracts } from "../diff/engine.js";
+import { extractFromHar } from "../extract/har.js";
 import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
@@ -26,12 +27,15 @@ import type { ContractSchema, SchemaField, ServiceOwnership } from "../types.js"
 
 export const contractRouter = Router();
 
+const fieldTypeEnum = z.enum(["string", "number", "boolean", "object", "array", "null"]);
+
 const schemaFieldZod: z.ZodType<SchemaField> = z.lazy(() =>
   z.object({
     name: z.string().min(1),
-    type: z.enum(["string", "number", "boolean", "object", "array", "null"]),
+    type: fieldTypeEnum,
     required: z.boolean(),
     nullable: z.boolean().optional(),
+    unionTypes: z.array(fieldTypeEnum).min(2).optional(),
     enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
     format: z.string().min(1).optional(),
     children: z.array(schemaFieldZod).optional(),
@@ -52,6 +56,8 @@ const contractPublishSchema = z.object({
   service: z.string().min(1),
   endpoint: z.string().min(1),
   interactionType: z.enum(["http_response", "http_request", "event"]),
+  rootType: z.enum(["object", "array"]).optional(),
+  environment: z.string().min(1).max(40).optional(),
   version: z.string().min(1),
   fields: z.array(schemaFieldZod),
 });
@@ -61,6 +67,7 @@ const consumerUsageSchema = z.object({
   producerService: z.string().min(1),
   endpoint: z.string().min(1),
   interactionType: z.enum(["http_response", "http_request", "event"]),
+  environment: z.string().min(1).max(40).optional(),
   fieldsUsed: z.array(z.string()),
 });
 
@@ -68,6 +75,8 @@ const checkSchema = z.object({
   service: z.string().min(1),
   endpoint: z.string().min(1),
   interactionType: z.enum(["http_response", "http_request", "event"]).optional(),
+  rootType: z.enum(["object", "array"]).optional(),
+  environment: z.string().min(1).max(40).optional(),
   newVersion: z.string().min(1),
   fields: z.array(schemaFieldZod),
   triggeredBy: z.string().optional(),
@@ -126,14 +135,16 @@ contractRouter.post("/contracts", async (req, res) => {
       res.status(400).json({ error: "Invalid request body", details: parse.error.format() });
       return;
     }
-    const { service, endpoint, interactionType, version, fields } = parse.data;
+    const { service, endpoint, interactionType, rootType, environment, version, fields } =
+      parse.data;
     const contract = await publishContract(
       req.user!.id,
       service,
       endpoint,
       interactionType,
       version,
-      fields
+      fields,
+      { rootType, environment }
     );
     res.status(201).json(contract);
   } catch (err) {
@@ -145,7 +156,11 @@ contractRouter.post("/contracts", async (req, res) => {
 contractRouter.get("/services/:name/contracts", async (req, res) => {
   try {
     const serviceName = req.params.name;
-    const history = await getContractHistory(req.user!.id, serviceName);
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
+    const history = await getContractHistory(req.user!.id, serviceName, environment);
     res.json(history);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
@@ -160,8 +175,14 @@ contractRouter.post("/consumers", async (req, res) => {
       res.status(400).json({ error: "Invalid request body", details: parse.error.format() });
       return;
     }
-    const { consumerService, producerService, endpoint, interactionType, fieldsUsed } =
-      parse.data;
+    const {
+      consumerService,
+      producerService,
+      endpoint,
+      interactionType,
+      environment,
+      fieldsUsed,
+    } = parse.data;
     const usage = await reportConsumerUsage(
       req.user!.id,
       consumerService,
@@ -169,7 +190,8 @@ contractRouter.post("/consumers", async (req, res) => {
       endpoint,
       interactionType,
       fieldsUsed,
-      req.user!.consumerTtlDays || 30
+      req.user!.consumerTtlDays || 30,
+      environment
     );
     res.status(200).json(usage);
   } catch (err) {
@@ -182,10 +204,15 @@ contractRouter.get("/consumers", async (req, res) => {
   try {
     const producer =
       typeof req.query.producer === "string" ? req.query.producer : undefined;
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
     const rows = await listConsumerUsage(
       req.user!.id,
       producer,
-      req.user!.consumerTtlDays || 30
+      req.user!.consumerTtlDays || 30,
+      environment
     );
     res.json(rows);
   } catch (err) {
@@ -215,19 +242,29 @@ contractRouter.post("/check", async (req, res) => {
       res.status(400).json({ error: "Invalid request body", details: parse.error.format() });
       return;
     }
-    const { service, endpoint, interactionType, newVersion, fields, triggeredBy } =
-      parse.data;
+    const {
+      service,
+      endpoint,
+      interactionType,
+      rootType,
+      environment,
+      newVersion,
+      fields,
+      triggeredBy,
+    } = parse.data;
 
     const oldSchema = await getLatestContract(
       req.user!.id,
       service,
       endpoint,
-      interactionType
+      interactionType,
+      environment
     );
     const consumers = await getConsumerUsageForProducer(
       req.user!.id,
       service,
-      req.user!.consumerTtlDays || 30
+      req.user!.consumerTtlDays || 30,
+      environment
     );
 
     const actualInteractionType =
@@ -237,6 +274,8 @@ contractRouter.post("/check", async (req, res) => {
       service,
       endpoint,
       interactionType: actualInteractionType,
+      ...(rootType ? { rootType } : {}),
+      ...(environment ? { environment } : {}),
       version: newVersion,
       fields,
     };
@@ -273,7 +312,8 @@ contractRouter.post("/check", async (req, res) => {
       newVersion,
       enrichedDiffResult.verdict,
       enrichedDiffResult,
-      triggeredBy
+      triggeredBy,
+      environment
     );
     const responseDiffResult = {
       ...enrichedDiffResult,
@@ -314,7 +354,11 @@ contractRouter.get("/checks", async (req, res) => {
     const service = typeof req.query.service === "string" ? req.query.service : undefined;
     const endpoint =
       typeof req.query.endpoint === "string" ? req.query.endpoint : undefined;
-    const checks = await getRecentChecks(req.user!.id, service, endpoint);
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
+    const checks = await getRecentChecks(req.user!.id, service, endpoint, environment);
     res.json(checks);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
@@ -358,7 +402,11 @@ contractRouter.get("/consumers/matrix", async (req, res) => {
 contractRouter.get("/insights/unused-fields", async (req, res) => {
   try {
     const service = req.query.service ? String(req.query.service) : undefined;
-    const report = await getUnusedFieldsReport(req.user!.id, service);
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
+    const report = await getUnusedFieldsReport(req.user!.id, service, environment);
     res.status(200).json(report);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
@@ -485,10 +533,22 @@ contractRouter.post("/simulate", async (req, res) => {
       res.status(400).json({ error: "Invalid simulation payload", details: parse.error.format() });
       return;
     }
-    const { service, endpoint, interactionType, newVersion, fields } = parse.data;
+    const { service, endpoint, interactionType, rootType, environment, newVersion, fields } =
+      parse.data;
 
-    const oldSchema = await getLatestContract(req.user!.id, service, endpoint);
-    const consumers = await getConsumerUsageForProducer(req.user!.id, service);
+    const oldSchema = await getLatestContract(
+      req.user!.id,
+      service,
+      endpoint,
+      interactionType,
+      environment
+    );
+    const consumers = await getConsumerUsageForProducer(
+      req.user!.id,
+      service,
+      req.user!.consumerTtlDays || 30,
+      environment
+    );
     const services = await listServices(req.user!.id);
     const serviceMap = new Map(services.map((s) => [s.name, s]));
 
@@ -499,6 +559,8 @@ contractRouter.post("/simulate", async (req, res) => {
       service,
       endpoint,
       interactionType: actualInteractionType,
+      ...(rootType ? { rootType } : {}),
+      ...(environment ? { environment } : {}),
       version: newVersion,
       fields,
     };
@@ -538,6 +600,7 @@ const mockRequestSchema = z.object({
   endpoint: z.string().min(1),
   version: z.string().min(1).optional(),
   interactionType: z.enum(["http_response", "http_request", "event"]).optional(),
+  environment: z.string().min(1).max(40).optional(),
   includeOptional: z.boolean().optional(),
   nullifyNullable: z.boolean().optional(),
   arrayLength: z.number().int().min(0).max(20).optional(),
@@ -557,6 +620,7 @@ contractRouter.post("/mock", async (req, res) => {
       endpoint,
       version,
       interactionType,
+      environment,
       includeOptional,
       nullifyNullable,
       arrayLength,
@@ -565,6 +629,7 @@ contractRouter.post("/mock", async (req, res) => {
     const contract = await getContractForMock(req.user!.id, service, endpoint, {
       version,
       interactionType,
+      ...(environment ? { environment } : {}),
     });
     if (!contract) {
       res.status(404).json({
@@ -577,6 +642,7 @@ contractRouter.post("/mock", async (req, res) => {
       includeOptional,
       nullifyNullable,
       arrayLength,
+      rootType: contract.rootType,
     });
 
     res.status(200).json({
@@ -614,11 +680,16 @@ contractRouter.get("/mock/:service/*", async (req, res) => {
       typeof req.query.method === "string" && req.query.method.trim()
         ? req.query.method.trim().toUpperCase()
         : undefined;
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
 
     const contract = await getContractForMock(req.user!.id, service, requestPath, {
       version,
       interactionType,
       method,
+      ...(environment ? { environment } : {}),
     });
     if (!contract) {
       res.status(404).json({
@@ -637,6 +708,7 @@ contractRouter.get("/mock/:service/*", async (req, res) => {
       includeOptional,
       nullifyNullable,
       arrayLength,
+      rootType: contract.rootType,
     });
 
     res.setHeader("X-ContractGuard-Mock", "true");
@@ -645,5 +717,85 @@ contractRouter.get("/mock/:service/*", async (req, res) => {
     res.status(200).json(payload);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const harIngestSchema = z.object({
+  har: z.record(z.any()),
+  service: z.string().min(1).optional(),
+  consumerService: z.string().min(1).optional(),
+  version: z.string().min(1).optional(),
+  environment: z.string().min(1).max(40).optional(),
+  hostToService: z.record(z.string().min(1)).optional(),
+  publish: z.boolean().optional(),
+});
+
+// POST /ingest/har (zero-code HAR 1.2 traffic ingestion for polyglot/frontend teams)
+contractRouter.post("/ingest/har", async (req, res) => {
+  try {
+    const parse = harIngestSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid HAR ingest payload", details: parse.error.format() });
+      return;
+    }
+
+    const { har, service, consumerService, version, environment, hostToService, publish } =
+      parse.data;
+    const { contracts, consumerUsage } = extractFromHar(har, {
+      service,
+      consumerService,
+      version,
+      environment,
+      hostToService,
+    });
+
+    if (contracts.length === 0) {
+      res.status(400).json({
+        error: "No JSON API contracts could be inferred from the provided HAR capture.",
+      });
+      return;
+    }
+
+    let savedContracts = 0;
+    let savedUsage = 0;
+    if (publish) {
+      for (const c of contracts) {
+        await publishContract(
+          req.user!.id,
+          c.service,
+          c.endpoint,
+          c.interactionType || "http_response",
+          c.version,
+          c.fields,
+          { rootType: c.rootType, environment: c.environment }
+        );
+        savedContracts += 1;
+      }
+      for (const u of consumerUsage) {
+        await reportConsumerUsage(
+          req.user!.id,
+          u.consumerService,
+          u.producerService,
+          u.endpoint,
+          u.interactionType || "http_response",
+          u.fieldsUsed,
+          req.user!.consumerTtlDays || 30,
+          u.environment
+        );
+        savedUsage += 1;
+      }
+    }
+
+    res.status(publish ? 201 : 200).json({
+      count: contracts.length,
+      savedCount: savedContracts,
+      consumerUsageCount: consumerUsage.length,
+      savedUsageCount: savedUsage,
+      published: Boolean(publish),
+      contracts,
+      consumerUsage,
+    });
+  } catch (err) {
+    res.status(400).json({ error: errorMessage(err) });
   }
 });

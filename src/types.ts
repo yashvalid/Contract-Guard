@@ -9,6 +9,7 @@ export interface SchemaField {
   type: FieldType;
   required: boolean;
   nullable?: boolean;
+  unionTypes?: FieldType[];
   enum?: FieldEnumValue[];
   format?: string;
   children?: SchemaField[];
@@ -19,6 +20,8 @@ export interface ContractSchema {
   service: string;
   endpoint: string;
   interactionType?: InteractionType;
+  rootType?: "object" | "array";
+  environment?: string;
   version: string;
   fields: SchemaField[];
 }
@@ -29,6 +32,7 @@ export interface ConsumerUsage {
   producerService: string;
   endpoint: string;
   interactionType?: InteractionType;
+  environment?: string;
   fieldsUsed: string[];
   lastReportedAt?: string | Date;
 }
@@ -43,7 +47,10 @@ export type ChangeKind =
   | "nullable_removed"
   | "enum_value_removed"
   | "enum_value_added"
-  | "format_changed";
+  | "format_changed"
+  | "union_type_removed"
+  | "union_type_added"
+  | "root_type_changed";
 
 export type ChangeSeverity = "breaking" | "non_breaking" | "additive";
 

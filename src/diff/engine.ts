@@ -126,6 +126,22 @@ export function diffContracts(
 
   const oldFlat = flattenSchema(oldSchema.fields || []);
 
+  const oldRootType = oldSchema.rootType || "object";
+  const newRootType = newSchema.rootType || "object";
+  if (oldRootType !== newRootType) {
+    const allConsumerNames = Array.from(
+      new Set(relevantConsumers.map((c) => c.consumerService))
+    );
+    const isBreakingRoot = isInboundRequest || allConsumerNames.length > 0;
+    changes.push({
+      path: "$root",
+      kind: "root_type_changed",
+      severity: isBreakingRoot ? "breaking" : "non_breaking",
+      affectedConsumers: allConsumerNames,
+      detail: `Top-level payload shape changed from '${oldRootType}' to '${newRootType}'.`,
+    });
+  }
+
   for (const [path, oldField] of oldFlat.entries()) {
     const newField = newFlat.get(path);
 
@@ -148,7 +164,47 @@ export function diffContracts(
 
     const affectedConsumers = getAffectedConsumers(path, relevantConsumers);
 
-    if (oldField.type !== newField.type) {
+    const oldUnion =
+      oldField.unionTypes && oldField.unionTypes.length > 1
+        ? oldField.unionTypes
+        : [oldField.type];
+    const newUnion =
+      newField.unionTypes && newField.unionTypes.length > 1
+        ? newField.unionTypes
+        : [newField.type];
+    const hasUnion =
+      (oldField.unionTypes && oldField.unionTypes.length > 1) ||
+      (newField.unionTypes && newField.unionTypes.length > 1);
+
+    if (hasUnion) {
+      const oldSet = new Set(oldUnion);
+      const newSet = new Set(newUnion);
+      const removedTypes = oldUnion.filter((t) => !newSet.has(t));
+      const addedTypes = newUnion.filter((t) => !oldSet.has(t));
+
+      if (removedTypes.length > 0) {
+        changes.push({
+          path,
+          kind: "union_type_removed",
+          severity: isInboundRequest ? "breaking" : "non_breaking",
+          affectedConsumers,
+          detail: `Union type(s) [${removedTypes.join(", ")}] removed from '${path}'.`,
+        });
+      }
+      if (addedTypes.length > 0) {
+        changes.push({
+          path,
+          kind: "union_type_added",
+          severity: isInboundRequest
+            ? "additive"
+            : affectedConsumers.length > 0
+              ? "breaking"
+              : "non_breaking",
+          affectedConsumers,
+          detail: `Union type(s) [${addedTypes.join(", ")}] added to '${path}'.`,
+        });
+      }
+    } else if (oldField.type !== newField.type) {
       const severity = affectedConsumers.length > 0 ? "breaking" : "non_breaking";
       changes.push({
         path,
@@ -364,6 +420,21 @@ export function buildExpandContractSteps(changes: DiffChange[] = []): string[] {
       case "format_changed":
         steps.push(
           `Expand: expose the new format under a new field or version while keeping '${change.path}' compatible for ${consumers}; Contract: remove the old format after migration.`
+        );
+        break;
+      case "union_type_added":
+        steps.push(
+          `Expand: update ${consumers} to handle the additional union type(s) on '${change.path}' before emitting them.`
+        );
+        break;
+      case "union_type_removed":
+        steps.push(
+          `Expand: continue accepting legacy union type(s) on '${change.path}' while migrating ${consumers}; Contract: remove legacy types once callers migrate.`
+        );
+        break;
+      case "root_type_changed":
+        steps.push(
+          `Expand: expose the new top-level payload shape under a new versioned route (e.g. /v2) while keeping the existing endpoint live for ${consumers}; Contract: retire the legacy route once usage drops to zero.`
         );
         break;
     }

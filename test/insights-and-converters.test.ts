@@ -189,4 +189,34 @@ describe("Schema Converters", () => {
     expect(toTypeScript(contract)).toContain('status: "pending" | "paid";');
     expect(toZod(contract)).toContain('status: z.enum(["pending", "paid"]),');
   });
+
+  it("extracts oneOf/anyOf unionTypes and emits TS/Zod unions", () => {
+    const fields = fromJsonSchema({
+      type: "object",
+      required: ["identifier"],
+      properties: {
+        identifier: {
+          oneOf: [{ type: "string" }, { type: "number" }],
+        },
+      },
+    });
+
+    expect(fields).toEqual([
+      {
+        name: "identifier",
+        type: "string",
+        required: true,
+        unionTypes: ["string", "number"],
+      },
+    ]);
+
+    const contract: ContractSchema = {
+      service: "auth-service",
+      endpoint: "GET /accounts/:id",
+      version: "1.0.0",
+      fields,
+    };
+    expect(toTypeScript(contract)).toContain("identifier: string | number;");
+    expect(toZod(contract)).toContain("identifier: z.union([z.string(), z.number()]),");
+  });
 });

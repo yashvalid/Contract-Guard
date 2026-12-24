@@ -127,6 +127,9 @@ export default function App() {
   const [checkServiceFilter, setCheckServiceFilterState] = useState(
     initialRoute.tab === "checks" ? initialRoute.service || "" : ""
   );
+  const [environment, setEnvironment] = useState<"production" | "staging" | "development">(
+    "production"
+  );
   const [graphTarget, setGraphTarget] = useState<{ service?: string; endpoint?: string }>({
     service: initialRoute.tab === "graph" ? initialRoute.service : undefined,
     endpoint: initialRoute.tab === "graph" ? initialRoute.endpoint : undefined,
@@ -564,11 +567,13 @@ export default function App() {
     }
   }
 
-  async function fetchChecks(serviceFilter = "") {
+  async function fetchChecks(serviceFilter = "", env = environment) {
     try {
-      const url = serviceFilter
-        ? `/api/checks?service=${encodeURIComponent(serviceFilter)}`
-        : "/api/checks";
+      const params = new URLSearchParams();
+      if (serviceFilter) params.set("service", serviceFilter);
+      if (env) params.set("environment", env);
+      const qs = params.toString();
+      const url = qs ? `/api/checks?${qs}` : "/api/checks";
       const checksRes = await apiFetch(url);
       if (checksRes.ok) {
         const checksData = await checksRes.json();
@@ -710,9 +715,9 @@ export default function App() {
 
   useEffect(() => {
     if (currentUser) {
-      fetchChecks(checkServiceFilter);
+      fetchChecks(checkServiceFilter, environment);
     }
-  }, [checkServiceFilter, currentUser]);
+  }, [checkServiceFilter, environment, currentUser]);
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -765,7 +770,9 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedService || !isLiveConnected || !currentUser) return;
-    apiFetch(`/api/services/${selectedService}/contracts`)
+    apiFetch(
+      `/api/services/${encodeURIComponent(selectedService)}/contracts?environment=${encodeURIComponent(environment)}`
+    )
       .then((res) => res.json())
       .then((data) => {
         const list = Array.isArray(data) ? data : [];
@@ -775,13 +782,15 @@ export default function App() {
       })
       .catch((err) => console.error("Contracts fetch error:", err));
 
-    apiFetch(`/api/consumers?producer=${encodeURIComponent(selectedService)}`)
+    apiFetch(
+      `/api/consumers?producer=${encodeURIComponent(selectedService)}&environment=${encodeURIComponent(environment)}`
+    )
       .then((res) => res.json())
       .then((data) => {
         setServiceConsumers(Array.isArray(data) ? data : []);
       })
       .catch((err) => console.error("Consumers fetch error:", err));
-  }, [selectedService, isLiveConnected, currentUser]);
+  }, [selectedService, environment, isLiveConnected, currentUser]);
 
   // Handlers for API submissions
   function openServiceModal(service?: ServiceItem) {
@@ -853,6 +862,7 @@ export default function App() {
           service: serviceName,
           endpoint: pubEndpoint.trim(),
           interactionType: pubType,
+          environment,
           version: pubVersion.trim(),
           fields: parsedFields,
         }),
@@ -893,6 +903,7 @@ export default function App() {
           producerService: producer,
           endpoint: conEndpoint.trim(),
           interactionType: conType,
+          environment,
           fieldsUsed: fieldsArr,
         }),
       });
@@ -937,6 +948,7 @@ export default function App() {
           service: serviceName,
           endpoint: chkEndpoint.trim(),
           interactionType: chkType,
+          environment,
           newVersion: chkVersion.trim(),
           fields: parsedFields,
           triggeredBy: chkTriggeredBy.trim() || "CI Check",
@@ -1088,6 +1100,7 @@ export default function App() {
           service: selectedService,
           endpoint: selectedContract.endpoint,
           version: selectedContract.version,
+          environment,
           interactionType:
             selectedContract.schema?.interactionType || selectedContract.interaction_type,
         }),
@@ -1632,6 +1645,18 @@ npm run ci:check`}
                 >
                   <RefreshCw size={13} />
                 </button>
+                <select
+                  aria-label="Environment"
+                  value={environment}
+                  onChange={(e) =>
+                    setEnvironment(e.target.value as "production" | "staging" | "development")
+                  }
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="production">prod</option>
+                  <option value="staging">staging</option>
+                  <option value="development">dev</option>
+                </select>
               </div>
             </div>
 

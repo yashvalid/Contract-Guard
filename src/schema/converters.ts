@@ -63,24 +63,54 @@ function resolveRef(ref: string, rootSpec: unknown): JsonSchemaNode | null {
   return (current as JsonSchemaNode) || null;
 }
 
-function normalizeType(schema: JsonSchemaNode): {
+function normalizeType(
+  schema: JsonSchemaNode,
+  rootSpec?: unknown
+): {
   type: FieldType;
   nullable: boolean;
+  unionTypes?: FieldType[];
   resolvedSchema: JsonSchemaNode;
 } {
   let nullable = Boolean(schema.nullable);
   let rawType = schema.type;
+  const collected: FieldType[] = [];
 
   if (Array.isArray(rawType)) {
     if (rawType.includes("null")) nullable = true;
-    rawType = rawType.find((t) => t !== "null") || "string";
+    for (const t of rawType) {
+      if (t === "null") continue;
+      const mapped = t === "integer" ? "number" : t;
+      if (PRIMITIVE_TYPES.has(mapped) && !collected.includes(mapped as FieldType)) {
+        collected.push(mapped as FieldType);
+      }
+    }
+    rawType = collected[0] || "string";
   }
 
   const union = schema.anyOf || schema.oneOf;
   if (!rawType && Array.isArray(union)) {
-    if (union.some((u) => u.type === "null")) nullable = true;
-    const nonNull = union.find((u) => u.type && u.type !== "null");
-    if (nonNull) return { ...normalizeType(nonNull), nullable, resolvedSchema: nonNull };
+    let firstNonNull: JsonSchemaNode | undefined;
+    for (const u of union) {
+      const resolved = u.$ref && rootSpec ? resolveRef(u.$ref, rootSpec) || u : u;
+      if (resolved.type === "null" || resolved.nullable) nullable = true;
+      const sub = normalizeType(resolved, rootSpec);
+      if (resolved.type !== "null") {
+        if (!firstNonNull) firstNonNull = sub.resolvedSchema;
+        const candidates = sub.unionTypes || [sub.type];
+        for (const c of candidates) {
+          if (c !== "null" && !collected.includes(c)) collected.push(c);
+        }
+      }
+    }
+    if (firstNonNull) {
+      return {
+        type: collected[0] || "string",
+        nullable,
+        ...(collected.length > 1 ? { unionTypes: collected } : {}),
+        resolvedSchema: firstNonNull,
+      };
+    }
   }
 
   if (rawType === "integer") rawType = "number";
@@ -88,7 +118,12 @@ function normalizeType(schema: JsonSchemaNode): {
   if (!rawType && schema.items) rawType = "array";
   if (!rawType || !PRIMITIVE_TYPES.has(rawType)) rawType = "string";
 
-  return { type: rawType as FieldType, nullable, resolvedSchema: schema };
+  return {
+    type: rawType as FieldType,
+    nullable,
+    ...(collected.length > 1 ? { unionTypes: collected } : {}),
+    resolvedSchema: schema,
+  };
 }
 
 function convertProperty(
@@ -111,7 +146,10 @@ function convertProperty(
     }
   }
 
-  const { type, nullable: baseNullable, resolvedSchema } = normalizeType(schema);
+  const { type, nullable: baseNullable, unionTypes, resolvedSchema } = normalizeType(
+    schema,
+    rootSpec
+  );
   const rawEnum = Array.isArray(resolvedSchema.enum) ? resolvedSchema.enum : undefined;
   const nullable = baseNullable || Boolean(rawEnum?.includes(null));
   const enumValues = rawEnum?.filter(
@@ -120,6 +158,7 @@ function convertProperty(
   );
   const field: SchemaField = { name, type, required };
   if (nullable) field.nullable = true;
+  if (unionTypes && unionTypes.length > 1) field.unionTypes = unionTypes;
   if (enumValues && enumValues.length > 0) field.enum = enumValues;
   if (typeof resolvedSchema.format === "string" && resolvedSchema.format.trim()) {
     field.format = resolvedSchema.format.trim();
@@ -244,6 +283,10 @@ function fieldToTsType(field: SchemaField, indent = "  "): string {
   let base: string;
   if (field.enum && field.enum.length > 0) {
     base = field.enum.map((v) => JSON.stringify(v)).join(" | ");
+  } else if (field.unionTypes && field.unionTypes.length > 1) {
+    base = field.unionTypes
+      .map((t) => (t === "object" ? "Record<string, unknown>" : t === "array" ? "unknown[]" : t))
+      .join(" | ");
   } else if (field.type === "object") {
     if (field.children && field.children.length > 0) {
       const lines = field.children.map((child) => {
@@ -294,6 +337,17 @@ function fieldToZodExpr(field: SchemaField, indent = "  "): string {
     } else {
       expr = `z.union([${field.enum.map((v) => `z.literal(${JSON.stringify(v)})`).join(", ")}])`;
     }
+  } else if (field.unionTypes && field.unionTypes.length > 1) {
+    const parts = field.unionTypes.map((t) =>
+      t === "object"
+        ? "z.record(z.unknown())"
+        : t === "array"
+          ? "z.array(z.unknown())"
+          : t === "null"
+            ? "z.null()"
+            : `z.${t}()`
+    );
+    expr = `z.union([${parts.join(", ")}])`;
   } else if (field.type === "object") {
     if (field.children && field.children.length > 0) {
       const lines = field.children.map(
