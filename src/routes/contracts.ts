@@ -265,7 +265,7 @@ contractRouter.post("/check", async (req, res) => {
       ...(migrationSteps.length > 0 ? { migrationSteps } : {}),
     };
 
-    await recordCheck(
+    const savedCheck = await recordCheck(
       req.user!.id,
       service,
       endpoint,
@@ -275,8 +275,12 @@ contractRouter.post("/check", async (req, res) => {
       enrichedDiffResult,
       triggeredBy
     );
+    const responseDiffResult = {
+      ...enrichedDiffResult,
+      ...(savedCheck?.id ? { checkId: savedCheck.id } : {}),
+    };
 
-    if (enrichedDiffResult.verdict === "fail") {
+    if (responseDiffResult.verdict === "fail") {
       const consumerTargets = affectedConsumers.map((name) => {
         const svc = serviceMap.get(name);
         return {
@@ -288,7 +292,8 @@ contractRouter.post("/check", async (req, res) => {
         };
       });
       await enqueueNotificationJob({
-        diffResult: enrichedDiffResult,
+        diffResult: responseDiffResult,
+        checkId: savedCheck?.id,
         affectedConsumers,
         consumerTargets,
         migrationSteps,
@@ -297,7 +302,7 @@ contractRouter.post("/check", async (req, res) => {
       });
     }
 
-    res.json(enrichedDiffResult);
+    res.json(responseDiffResult);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }

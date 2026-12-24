@@ -198,8 +198,10 @@ export const PR_COMMENT_MARKER = "<!-- contractguard-pr-comment -->";
 
 export function formatPullRequestComment(
   results: CheckRunItem[],
-  hasFailures: boolean
+  hasFailures: boolean,
+  dashboardUrl = process.env.DASHBOARD_URL || ""
 ): string {
+  const cleanDashboardUrl = dashboardUrl.trim().replace(/\/+$/, "");
   const lines = [
     PR_COMMENT_MARKER,
     `## ContractGuard Check: ${hasFailures ? "FAIL (Breaking Changes)" : "PASS"}`,
@@ -227,8 +229,13 @@ export function formatPullRequestComment(
             .join("<br>")
         : "No breaking changes";
 
+    const verdictLabel =
+      cleanDashboardUrl && diffResult.checkId
+        ? `[**${diffResult.verdict.toUpperCase()}**](${cleanDashboardUrl}/checks/${diffResult.checkId})`
+        : `**${diffResult.verdict.toUpperCase()}**`;
+
     lines.push(
-      `| \`${contract.service}\` | \`${contract.endpoint}\` | \`${diffResult.fromVersion || "none"} -> ${contract.version}\` | **${diffResult.verdict.toUpperCase()}** | ${detail} |`
+      `| \`${contract.service}\` | \`${contract.endpoint}\` | \`${diffResult.fromVersion || "none"} -> ${contract.version}\` | ${verdictLabel} | ${detail} |`
     );
 
     for (const step of diffResult.migrationSteps || []) {
