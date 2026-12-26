@@ -336,7 +336,12 @@ export default function FeatureChecklist({
       const selector = currentUser
         ? activeTourStep.tourSelector
         : '[data-tour="landing-demo-login"]';
-      const el = document.querySelector(selector);
+      const candidates = Array.from(document.querySelectorAll(selector));
+      const el =
+        candidates.find((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        }) || null;
 
       if (el) {
         if (attachedElement !== el) {
@@ -497,7 +502,7 @@ export default function FeatureChecklist({
     <>
       {/* 1. Floating Launcher Pill (authenticated workspace only) */}
       {currentUser && !checklistCompleted && !tourActive && !isOpen && (
-        <div className="fixed right-5 bottom-5 z-200">
+        <div className="fixed right-4 bottom-4 z-200 sm:right-5 sm:bottom-5">
           <button
             type="button"
             onClick={onToggle}

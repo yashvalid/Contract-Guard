@@ -1143,6 +1143,203 @@ export default function App() {
     return `/mock/${encodeURIComponent(selectedService)}${normalizedPath}?version=${encodeURIComponent(selectedContract.version)}`;
   }, [selectedContract, selectedService]);
 
+  const renderCheckDiff = (chk: CheckItem) => {
+    const isFail = chk.verdict === "fail";
+    const changes = chk.diff_result?.changes;
+    if (!changes) return null;
+    return (
+      <>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
+            Changes
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isFail && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const breaking = changes.filter((c) => c.severity === "breaking");
+                  const details = chk.diff_result?.affectedConsumerDetails || [];
+                  const affected = Array.from(
+                    new Set(breaking.flatMap((c) => c.affectedConsumers || []))
+                  ).map((name) => {
+                    const d = details.find((x) => x.service === name);
+                    const svc = services.find((s) => s.name === name);
+                    const meta = [
+                      d?.ownerTeam ?? svc?.ownerTeam ?? svc?.owner_team,
+                      d?.slackChannel ?? svc?.slackChannel ?? svc?.slack_channel,
+                      d?.contactEmail ?? svc?.contactEmail ?? svc?.contact_email,
+                    ].filter(Boolean);
+                    return meta.length ? `${name} (${meta.join(" · ")})` : name;
+                  });
+                  const link = `${window.location.origin}${buildDashboardPath({
+                    tab: "checks",
+                    checkId: chk.id,
+                  })}`;
+                  const lines = [
+                    `Breaking contract change on ${chk.service_name || chk.service_id} (${chk.endpoint}, ${chk.from_version || "none"} -> ${chk.to_version})`,
+                    ...(affected.length ? [`Impacted: ${affected.join(", ")}`] : []),
+                    ...breaking.map((c) => `- ${c.path}: ${c.detail}`),
+                    ...(chk.diff_result?.migrationSteps?.length
+                      ? ["Migration:", ...chk.diff_result.migrationSteps.map((s) => `- ${s}`)]
+                      : []),
+                    `Inspect diff: ${link}`,
+                  ];
+                  navigator.clipboard.writeText(lines.join("\n"));
+                  showToast("Team alert summary copied.", "success");
+                }}
+                className="cg-btn-ghost px-2 py-1 text-xs"
+              >
+                <Copy size={12} />
+                Copy Team Ping
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const link = `${window.location.origin}${buildDashboardPath({
+                  tab: "checks",
+                  checkId: chk.id,
+                })}`;
+                navigator.clipboard.writeText(link);
+                showToast("Check link copied.", "success");
+              }}
+              className="cg-btn-ghost px-2 py-1 text-xs"
+            >
+              <Link2 size={12} />
+              Copy Link
+            </button>
+          </div>
+        </div>
+
+        {changes.length === 0 ? (
+          <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
+            <Check size={15} />
+            No breaking changes found.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {changes.map((change, idx) => {
+              const isBreaking = change.severity === "breaking";
+              return (
+                <div
+                  key={idx}
+                  className={`rounded-lg border bg-white p-3.5 ${
+                    isBreaking
+                      ? "border-rose-200 border-l-4 border-l-rose-500"
+                      : "border-slate-200 border-l-4 border-l-emerald-500"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                          isBreaking
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-emerald-100 text-emerald-700"
+                        }`}
+                      >
+                        {change.severity}
+                      </span>
+                      <code className="break-all text-sm font-semibold text-slate-900">
+                        {change.path}
+                      </code>
+                    </div>
+
+                    {change.affectedConsumers && change.affectedConsumers.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-slate-500">
+                          Affected:
+                        </span>
+                        {change.affectedConsumers.map((c, i) => {
+                          const detail =
+                            chk.diff_result?.affectedConsumerDetails?.find(
+                              (d) => d.service === c
+                            );
+                          const svc = services.find((s) => s.name === c);
+                          const ownerTeam =
+                            detail?.ownerTeam ??
+                            svc?.ownerTeam ??
+                            svc?.owner_team;
+                          const slackChannel =
+                            detail?.slackChannel ??
+                            svc?.slackChannel ??
+                            svc?.slack_channel;
+                          const contactEmail =
+                            detail?.contactEmail ??
+                            svc?.contactEmail ??
+                            svc?.contact_email;
+                          const meta = [
+                            ownerTeam,
+                            slackChannel,
+                            contactEmail,
+                          ].filter(Boolean);
+                          return (
+                            <span
+                              key={i}
+                              className="inline-flex flex-wrap items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-xs font-medium text-rose-700"
+                            >
+                              <span>{c}</span>
+                              {meta.length > 0 && (
+                                <span className="font-sans text-[11px] font-normal text-rose-600">
+                                  ({meta.join(" · ")})
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-600">
+                    {change.detail}
+                  </p>
+                </div>
+              );
+            })}
+
+            {chk.diff_result?.staleConsumers &&
+              chk.diff_result.staleConsumers.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-800 uppercase">
+                    <AlertTriangle size={12} />
+                    Stale Telemetry Warning
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-amber-900">
+                    {chk.diff_result.staleConsumers.map((s, idx) => (
+                      <li key={idx}>
+                        <span className="font-mono font-semibold">
+                          {s.consumerService}
+                        </span>{" "}
+                        last reported {s.daysSinceLastReport}d ago
+                        (threshold: {s.thresholdDays}d).
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+            {chk.diff_result?.migrationSteps &&
+              chk.diff_result.migrationSteps.length > 0 && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5">
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-indigo-700 uppercase">
+                    Suggested Migration (Expand & Contract)
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
+                    {chk.diff_result.migrationSteps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+      </>
+    );
+  };
+
   // 1. Auth Loading Skeleton
   if (authChecking) {
     return (
@@ -1193,57 +1390,57 @@ export default function App() {
 
         {/* Hero + Auth Split Section */}
         <section className="cg-dot-grid border-b border-slate-200/80 bg-gradient-to-b from-white via-slate-50/90 to-slate-50">
-          <div className="mx-auto flex w-full max-w-6xl items-center px-4 py-12 sm:px-6 lg:py-20">
-            <div className="grid w-full grid-cols-1 items-center gap-12 lg:grid-cols-12">
+          <div className="mx-auto flex w-full max-w-6xl items-center px-4 py-8 sm:px-6 sm:py-12 lg:py-20">
+            <div className="grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
               {/* Left: Crisp Value Proposition */}
-              <div className="lg:col-span-7">
+              <div className="min-w-0 lg:col-span-7">
                 <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
                   <ShieldCheck size={14} />
                   API Contract Protection
                 </div>
 
-                <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[2.75rem] lg:leading-[1.12]">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[2.75rem] lg:leading-[1.12]">
                   Catch breaking API changes before they reach production.
                 </h1>
 
-                <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
+                <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600 sm:mt-4 sm:text-base">
                   ContractGuard compares API updates against the fields your other services actually
                   use—blocking real breakages without noisy false alarms.
                 </p>
 
-                <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-slate-500">
+                <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-slate-500 sm:mt-6">
                   <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 size={14} className="text-emerald-600" />
+                    <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
                     Auto-infers schemas from live payloads
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 size={14} className="text-emerald-600" />
+                    <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
                     OpenAPI YAML & JSON
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 size={14} className="text-emerald-600" />
+                    <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
                     GitHub PR comments
                   </span>
                 </div>
 
                 {/* Clean check preview */}
-                <div className="mt-7 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 text-slate-100 shadow-md">
-                  <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 text-[11px] text-slate-400">
-                    <div className="flex items-center gap-2">
-                      <span className="flex gap-1.5">
+                <div className="mt-6 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 text-slate-100 shadow-md sm:mt-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2.5 text-[11px] text-slate-400 sm:px-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="flex shrink-0 gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-full bg-slate-700" />
                         <span className="h-2.5 w-2.5 rounded-full bg-slate-700" />
                         <span className="h-2.5 w-2.5 rounded-full bg-slate-700" />
                       </span>
-                      <span className="ml-1 font-mono text-slate-300">
+                      <span className="ml-1 truncate font-mono text-slate-300">
                         user-service · GET /users/:id
                       </span>
                     </div>
-                    <span className="rounded bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
+                    <span className="shrink-0 rounded bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
                       FAIL · 1 BREAKING
                     </span>
                   </div>
-                  <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-300">
+                  <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-slate-300 sm:p-4 sm:text-xs">
 {`v1.0.0 -> v1.1.0
   ✗ BREAKING  address.zip   removed (used by shipping-service)
   ✗ BREAKING  email         became nullable (used by order-service)
@@ -1255,8 +1452,8 @@ export default function App() {
 
               {/* Right: Focused Auth Card */}
               <div className="lg:col-span-5">
-                <div className="cg-card p-6 shadow-md sm:p-7">
-                  <div className="mb-5 flex items-center justify-between gap-3">
+                <div className="cg-card p-5 shadow-md sm:p-7">
+                  <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <h2 className="text-lg font-semibold text-slate-900">
                         {authMode === "login" ? "Sign in" : "Create account"}
@@ -1268,7 +1465,7 @@ export default function App() {
                       </p>
                     </div>
 
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                    <div className="grid w-full grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto">
                       <button
                         type="button"
                         onClick={() => {
@@ -1419,7 +1616,7 @@ export default function App() {
         </section>
 
         {/* How It Works */}
-        <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6">
+        <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
           <div className="mb-8 max-w-xl">
             <h2 className="text-xl font-semibold tracking-tight text-slate-900">
               How ContractGuard works
@@ -1472,7 +1669,7 @@ export default function App() {
 
         {/* Interactive Integration Preview */}
         <section className="border-t border-slate-200 bg-white">
-          <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-8 px-4 py-14 sm:px-6 lg:grid-cols-12">
+          <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-8 px-4 py-10 sm:px-6 sm:py-14 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <h2 className="text-xl font-semibold tracking-tight text-slate-900">
                 Drop-in setup for producers, consumers, and PRs
@@ -1498,9 +1695,9 @@ export default function App() {
               </div>
             </div>
 
-            <div className="lg:col-span-7">
+            <div className="min-w-0 lg:col-span-7">
               <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-sm">
-                <div className="flex items-center gap-1 border-b border-slate-800 px-3 py-2">
+                <div className="cg-no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-slate-800 px-2.5 py-2 sm:px-3">
                   {[
                     { id: "producer", label: "Producer Middleware" },
                     { id: "consumer", label: "Consumer SDK" },
@@ -1510,7 +1707,7 @@ export default function App() {
                       key={tab.id}
                       type="button"
                       onClick={() => setLandingCodeTab(tab.id)}
-                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
                         landingCodeTab === tab.id
                           ? "bg-slate-800 text-white"
                           : "text-slate-400 hover:text-slate-200"
@@ -1521,7 +1718,7 @@ export default function App() {
                   ))}
                 </div>
 
-                <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-200">
+                <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-slate-200 sm:p-4 sm:text-xs">
                   {landingCodeTab === "producer"
                     ? `import { ContractGuardProducerSdk } from "./sdk/index.js";
 
@@ -1617,14 +1814,21 @@ npm run ci:check`}
 
       {/* Clean Sticky Top Navigation */}
       <header className="sticky top-0 z-100 border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        <div className="mx-auto max-w-7xl px-3.5 sm:px-6">
           {/* Top Row: Brand, Quick Actions, Workspace Controls */}
-          <div className="flex h-14 items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-14 items-center justify-between gap-2 sm:gap-3">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <BrandMark size={30} />
-              <span className="text-sm font-semibold tracking-tight text-slate-900">
+              <span className="truncate text-sm font-semibold tracking-tight text-slate-900">
                 ContractGuard
               </span>
+              <span
+                title={isLiveConnected ? "Connected" : "Offline"}
+                aria-label={isLiveConnected ? "Connected" : "Offline"}
+                className={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
+                  isLiveConnected ? "bg-emerald-500" : "bg-rose-500"
+                }`}
+              />
 
               <div
                 data-tour="refresh-telemetry"
@@ -1669,16 +1873,40 @@ npm run ci:check`}
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <select
+                aria-label="Environment"
+                value={environment}
+                onChange={(e) =>
+                  setEnvironment(e.target.value as "production" | "staging" | "development")
+                }
+                className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 font-mono text-[11px] font-medium text-slate-700 focus:border-indigo-500 focus:outline-none sm:hidden"
+              >
+                <option value="production">prod</option>
+                <option value="staging">staging</option>
+                <option value="development">dev</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={fetchData}
+                title="Refresh data"
+                aria-label="Refresh data"
+                className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 sm:hidden"
+              >
+                <RefreshCw size={14} />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowCommandPalette(true)}
                 title="Quick search (Ctrl+K / Cmd+K)"
-                className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 lg:inline-flex"
+                aria-label="Quick search"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 lg:px-2.5 lg:py-1.5"
               >
-                <Search size={13} />
-                <span>Jump to...</span>
-                <kbd className="rounded border border-slate-200 bg-white px-1 py-0.2 font-mono text-[10px] text-slate-400">
+                <Search size={14} className="lg:h-[13px] lg:w-[13px]" />
+                <span className="hidden lg:inline">Jump to...</span>
+                <kbd className="hidden rounded border border-slate-200 bg-white px-1 py-0.2 font-mono text-[10px] text-slate-400 lg:inline">
                   ⌘K
                 </kbd>
               </button>
@@ -1687,10 +1915,10 @@ npm run ci:check`}
                 type="button"
                 data-tour="register-service-btn"
                 onClick={() => openServiceModal()}
-                className="cg-btn-primary px-2.5 py-1.5 text-xs"
+                className="cg-btn-primary hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Plus size={14} />
-                <span className="hidden sm:inline">Service</span>
+                <span>Service</span>
               </button>
 
               <button
@@ -1700,7 +1928,7 @@ npm run ci:check`}
                   if (selectedService) setPubService(selectedService);
                   setShowPublishModal(true);
                 }}
-                className="cg-btn-secondary px-2.5 py-1.5 text-xs"
+                className="cg-btn-secondary hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Send size={13} />
                 <span className="hidden md:inline">Publish</span>
@@ -1713,10 +1941,10 @@ npm run ci:check`}
                   if (selectedService) setChkService(selectedService);
                   setShowCheckModal(true);
                 }}
-                className="cg-btn-accent px-2.5 py-1.5 text-xs"
+                className="cg-btn-accent hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Zap size={13} />
-                <span className="hidden sm:inline">Run Check</span>
+                <span>Run Check</span>
               </button>
 
               <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block" />
@@ -1740,9 +1968,10 @@ npm run ci:check`}
                   type="button"
                   onClick={() => setShowAccountModal(true)}
                   title="Workspace & account settings"
-                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100"
+                  aria-label="Workspace and account settings"
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 sm:px-2.5 sm:py-1.5"
                 >
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-semibold text-white">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-semibold text-white sm:h-5 sm:w-5 sm:text-[10px]">
                     {currentUser.name.charAt(0).toUpperCase()}
                   </span>
                   <span className="hidden max-w-[110px] truncate sm:inline">
@@ -1754,7 +1983,7 @@ npm run ci:check`}
                   type="button"
                   onClick={handleLogout}
                   title="Sign out"
-                  className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  className="hidden rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 sm:inline-flex"
                   aria-label="Sign out"
                 >
                   <LogOut size={15} />
@@ -1764,7 +1993,7 @@ npm run ci:check`}
           </div>
 
           {/* Sub-bar: Clean Tab Navigation */}
-          <nav className="-mb-px flex items-center gap-1 overflow-x-auto">
+          <nav className="cg-no-scrollbar -mb-px flex items-center gap-0.5 overflow-x-auto sm:gap-1">
             {[
               {
                 id: "overview",
@@ -1814,7 +2043,7 @@ npm run ci:check`}
                   type="button"
                   data-tour={tab.tour}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors sm:gap-2 sm:px-3 ${
                     isActive
                       ? "border-indigo-600 text-indigo-600"
                       : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"
@@ -1856,7 +2085,7 @@ npm run ci:check`}
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 py-5 sm:px-6 sm:py-7">
         {/* TAB 0: OVERVIEW */}
         {activeTab === "overview" && (
           <OverviewTab
@@ -1891,7 +2120,7 @@ npm run ci:check`}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
                 {services.length > 0 && (
                   <div className="relative w-full sm:w-56">
                     <Search
@@ -1908,36 +2137,39 @@ npm run ci:check`}
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowGitHubModal(true);
-                    if (githubStatus.connected) fetchGitHubRepos();
-                  }}
-                  className="cg-btn-secondary"
-                >
-                  <GitBranch size={14} />
-                  Import from GitHub
-                </button>
+                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowGitHubModal(true);
+                      if (githubStatus.connected) fetchGitHubRepos();
+                    }}
+                    className="cg-btn-secondary"
+                  >
+                    <GitBranch size={14} />
+                    Import GitHub
+                  </button>
 
-                <button
-                  type="button"
-                  data-tour="consumer-usage-btn"
-                  onClick={() => setShowConsumerModal(true)}
-                  className="cg-btn-secondary"
-                >
-                  <Users size={14} />
-                  Add Consumer
-                </button>
+                  <button
+                    type="button"
+                    data-tour="consumer-usage-btn"
+                    onClick={() => setShowConsumerModal(true)}
+                    className="cg-btn-secondary"
+                  >
+                    <Users size={14} />
+                    Add Consumer
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => openServiceModal()}
-                  className="cg-btn-primary"
-                >
-                  <Plus size={14} />
-                  Add Service
-                </button>
+                  <button
+                    type="button"
+                    data-tour="register-service-btn"
+                    onClick={() => openServiceModal()}
+                    className="cg-btn-primary col-span-2 sm:col-span-1"
+                  >
+                    <Plus size={14} />
+                    Add Service
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -2000,7 +2232,7 @@ npm run ci:check`}
                     service.slackWebhookUrl ?? service.slack_webhook_url
                   );
                   return (
-                  <div key={service.id} className="cg-card cg-card-hover flex flex-col p-5">
+                  <div key={service.id} className="cg-card cg-card-hover flex flex-col p-4 sm:p-5">
                     <div className="mb-3 flex items-start gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
                         <Server size={17} />
@@ -2123,12 +2355,12 @@ npm run ci:check`}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
                 {services.length > 0 && (
                   <select
                     value={selectedService}
                     onChange={(e) => setSelectedService(e.target.value)}
-                    className="cg-input w-auto min-w-[180px] py-2 font-mono text-xs font-medium"
+                    className="cg-input w-full py-2 font-mono text-xs font-medium sm:w-auto sm:min-w-[180px]"
                   >
                     {services.map((s) => (
                       <option key={s.id} value={s.name}>
@@ -2140,11 +2372,12 @@ npm run ci:check`}
 
                 <button
                   type="button"
+                  data-tour="publish-contract-btn"
                   onClick={() => {
                     setPubService(selectedService);
                     setShowPublishModal(true);
                   }}
-                  className="cg-btn-primary"
+                  className="cg-btn-primary w-full sm:w-auto"
                 >
                   <Send size={14} />
                   Publish Version
@@ -2186,7 +2419,7 @@ npm run ci:check`}
                       Versions ({contracts.length})
                     </h2>
                   </div>
-                  <div className="max-h-[540px] divide-y divide-slate-100 overflow-y-auto">
+                  <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto lg:max-h-[540px]">
                     {contracts.map((contract, index) => {
                       const isSelected = index === selectedContractIndex;
                       return (
@@ -2222,14 +2455,14 @@ npm run ci:check`}
                 </div>
 
                 {/* Right Panel: Schema Details */}
-                <div className="cg-card overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                    <div>
+                <div className="cg-card min-w-0 overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-sm font-semibold text-indigo-700">
                           v{selectedContract?.version}
                         </span>
-                        <code className="text-sm font-medium text-slate-800">
+                        <code className="break-all text-sm font-medium text-slate-800">
                           {selectedContract?.endpoint}
                         </code>
                         <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
@@ -2238,7 +2471,7 @@ npm run ci:check`}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                       <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                         <button
                           type="button"
@@ -2304,7 +2537,7 @@ npm run ci:check`}
                     </div>
                   </div>
 
-                  <div className="p-5">
+                  <div className="p-4 sm:p-5">
                     {schemaViewMode === "compare" && contracts.length > 1 ? (
                       <div className="space-y-4">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -2312,7 +2545,7 @@ npm run ci:check`}
                           <select
                             value={compareContractIndex}
                             onChange={(e) => setCompareContractIndex(Number(e.target.value))}
-                            className="cg-input w-auto py-1 font-mono text-xs"
+                            className="cg-input w-full max-w-full py-1 font-mono text-xs sm:w-auto"
                           >
                             {contracts.map((c, idx) => (
                               <option key={c.id} value={idx}>
@@ -2335,7 +2568,7 @@ npm run ci:check`}
                             {versionDiffItems.map((item, idx) => (
                               <div
                                 key={idx}
-                                className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                className={`flex flex-col gap-1.5 rounded-lg border px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
                                   item.kind === "removed"
                                     ? "border-rose-200 bg-rose-50/50 text-rose-800"
                                     : item.kind === "added"
@@ -2343,20 +2576,90 @@ npm run ci:check`}
                                     : "border-amber-200 bg-amber-50/50 text-amber-900"
                                 }`}
                               >
-                                <div className="flex items-center gap-2">
-                                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
                                     {item.kind}
                                   </span>
-                                  <code className="font-semibold">{item.name}</code>
+                                  <code className="break-all font-semibold">{item.name}</code>
                                 </div>
-                                <span>{item.detail}</span>
+                                <span className="shrink-0">{item.detail}</span>
                               </div>
                             ))}
                           </div>
                         )}
                       </div>
                     ) : schemaViewMode === "table" && selectedContractFields.length > 0 ? (
-                      <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <>
+                      {/* Mobile Stacked Field Cards */}
+                      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 sm:hidden">
+                        {flattenedSelectedFields.map((row) => {
+                          const { field, path, label, depth } = row;
+                          const normalizedPath = normalizeUsagePath(path);
+                          const readers = endpointConsumers
+                            .filter((c) =>
+                              (c.fieldsUsed || []).some((u) => {
+                                const nu = normalizeUsagePath(u);
+                                return (
+                                  nu === normalizedPath ||
+                                  nu.startsWith(`${normalizedPath}.`)
+                                );
+                              })
+                            )
+                            .map((c) => c.consumerService);
+                          return (
+                            <div key={path} className="space-y-1.5 px-3.5 py-3 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  className="inline-flex min-w-0 items-center gap-1 break-all font-mono font-medium text-slate-900"
+                                  style={{ paddingLeft: `${depth * 10}px` }}
+                                >
+                                  {depth > 0 && <span className="text-slate-300">└</span>}
+                                  <span title={path}>{label}</span>
+                                </span>
+                                {field.required ? (
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                                    Required
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                                    Optional
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                                  {field.type}
+                                  {field.nullable ? " | null" : ""}
+                                </span>
+                                {field.format && (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
+                                    {field.format}
+                                  </span>
+                                )}
+                                {field.enum && field.enum.length > 0 && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                                    enum({field.enum.length})
+                                  </span>
+                                )}
+                              </div>
+                              {readers.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {readers.map((r) => (
+                                    <span
+                                      key={r}
+                                      className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700"
+                                    >
+                                      {r}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="hidden overflow-x-auto rounded-lg border border-slate-200 sm:block">
                         <table className="w-full border-collapse text-left text-sm">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
@@ -2445,6 +2748,7 @@ npm run ci:check`}
                           </tbody>
                         </table>
                       </div>
+                      </>
                     ) : (
                       <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
                         {JSON.stringify(selectedContract?.schema || selectedContract, null, 2)}
@@ -2470,13 +2774,13 @@ npm run ci:check`}
                             return (
                               <div
                                 key={c.id}
-                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                className={`flex items-start justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs sm:items-center ${
                                   isStale
                                     ? "border-amber-200 bg-amber-50/50"
                                     : "border-slate-200 bg-slate-50/70"
                                 }`}
                               >
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
                                   <span className="font-semibold text-slate-900">
                                     {c.consumerService}
                                   </span>
@@ -2489,7 +2793,7 @@ npm run ci:check`}
                                       Stale ({daysSince}d)
                                     </span>
                                   )}
-                                  <code className="text-slate-500">{c.endpoint}</code>
+                                  <code className="break-all text-slate-500">{c.endpoint}</code>
                                   <div className="flex flex-wrap gap-1">
                                     {(c.fieldsUsed || []).map((f) => (
                                       <span
@@ -2505,7 +2809,7 @@ npm run ci:check`}
                                   type="button"
                                   onClick={() => handleDeleteConsumerUsage(c.id)}
                                   title="Remove consumer usage"
-                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -2535,13 +2839,13 @@ npm run ci:check`}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="flex items-center gap-2">
-                  <SlidersHorizontal size={14} className="text-slate-400" />
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <SlidersHorizontal size={14} className="shrink-0 text-slate-400" />
                   <select
                     value={checkServiceFilter}
                     onChange={(e) => setCheckServiceFilter(e.target.value)}
-                    className="cg-input w-auto min-w-[170px] py-2 text-xs font-medium"
+                    className="cg-input w-full py-2 text-xs font-medium sm:w-auto sm:min-w-[170px]"
                   >
                     <option value="">All Services</option>
                     {services.map((s) => (
@@ -2554,11 +2858,12 @@ npm run ci:check`}
 
                 <button
                   type="button"
+                  data-tour="ci-check-btn"
                   onClick={() => {
                     if (selectedService) setChkService(selectedService);
                     setShowCheckModal(true);
                   }}
-                  className="cg-btn-accent"
+                  className="cg-btn-accent w-full sm:w-auto"
                 >
                   <Zap size={14} />
                   Run Check
@@ -2568,20 +2873,20 @@ npm run ci:check`}
 
             {/* Summary Strip */}
             {checks.length > 0 && (
-              <div className="mb-5 grid grid-cols-3 gap-3 sm:max-w-md">
-                <div className="cg-card px-4 py-3">
+              <div className="mb-5 grid grid-cols-3 gap-2 sm:max-w-md sm:gap-3">
+                <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
                   <div className="text-[11px] font-medium text-slate-500">Total</div>
                   <div className="mt-0.5 font-mono text-lg font-semibold text-slate-900">
                     {checkStats.total}
                   </div>
                 </div>
-                <div className="cg-card px-4 py-3">
+                <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
                   <div className="text-[11px] font-medium text-emerald-600">Passed</div>
                   <div className="mt-0.5 font-mono text-lg font-semibold text-emerald-700">
                     {checkStats.passed}
                   </div>
                 </div>
-                <div className="cg-card px-4 py-3">
+                <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
                   <div className="text-[11px] font-medium text-rose-600">Failed</div>
                   <div className="mt-0.5 font-mono text-lg font-semibold text-rose-700">
                     {checkStats.failed}
@@ -2614,15 +2919,90 @@ npm run ci:check`}
               </div>
             ) : (
               <div className="cg-card overflow-hidden">
-                <div className="overflow-x-auto">
+                {/* Mobile Expandable Check Cards */}
+                <div className="divide-y divide-slate-100 md:hidden">
+                  {checks.map((chk) => {
+                    const isFail = chk.verdict === "fail";
+                    const isExpanded = expandedCheckId === chk.id;
+                    return (
+                      <div key={chk.id}>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedCheckId(isExpanded ? null : chk.id)}
+                          className={`w-full space-y-2 px-4 py-3.5 text-left transition-colors ${
+                            isExpanded ? "bg-slate-50" : "hover:bg-slate-50/70"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                                isFail
+                                  ? "border border-rose-200 bg-rose-50 text-rose-700"
+                                  : "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                              }`}
+                            >
+                              {isFail ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                              {chk.verdict.toUpperCase()}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {chk.created_at && (
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  {new Date(chk.created_at).toLocaleTimeString()}
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-0.5 text-xs font-medium text-indigo-600">
+                                {isExpanded ? "Hide" : "Diff"}
+                                {isExpanded ? (
+                                  <ChevronDown size={14} />
+                                ) : (
+                                  <ChevronRight size={14} />
+                                )}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-900">
+                              {chk.service_name || chk.service_id}
+                            </div>
+                            <div className="break-all font-mono text-xs text-slate-500">
+                              {chk.endpoint}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                            <span className="inline-flex items-center gap-1.5 font-mono">
+                              <span className="text-slate-400">{chk.from_version || "none"}</span>
+                              <ArrowRight size={11} className="text-slate-400" />
+                              <span className="font-semibold text-slate-900">{chk.to_version}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                              <GitPullRequest size={12} className="shrink-0 text-slate-400" />
+                              <span className="truncate">{chk.triggered_by || "CI Check"}</span>
+                            </span>
+                          </div>
+                        </button>
+
+                        {isExpanded && chk.diff_result?.changes && (
+                          <div className="border-t border-slate-200 bg-slate-50/90 px-4 py-4">
+                            {renderCheckDiff(chk)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full border-collapse text-left">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                         <th className="px-4 py-3">Verdict</th>
                         <th className="px-4 py-3">Service / Endpoint</th>
                         <th className="px-4 py-3">Version</th>
-                        <th className="hidden px-4 py-3 md:table-cell">Triggered By</th>
-                        <th className="hidden px-4 py-3 sm:table-cell">Time</th>
+                        <th className="px-4 py-3">Triggered By</th>
+                        <th className="px-4 py-3">Time</th>
                         <th className="px-4 py-3 text-right">Details</th>
                       </tr>
                     </thead>
@@ -2667,13 +3047,13 @@ npm run ci:check`}
                                   </span>
                                 </span>
                               </td>
-                              <td className="hidden px-4 py-3 text-xs text-slate-600 md:table-cell">
+                              <td className="px-4 py-3 text-xs text-slate-600">
                                 <div className="inline-flex items-center gap-1.5">
                                   <GitPullRequest size={13} className="text-slate-400" />
                                   <span>{chk.triggered_by || "CI Check"}</span>
                                 </div>
                               </td>
-                              <td className="hidden px-4 py-3 font-mono text-xs text-slate-500 sm:table-cell">
+                              <td className="px-4 py-3 font-mono text-xs text-slate-500">
                                 {chk.created_at ? new Date(chk.created_at).toLocaleTimeString() : ""}
                               </td>
                               <td className="px-4 py-3 text-right">
@@ -2694,195 +3074,7 @@ npm run ci:check`}
                                   colSpan={6}
                                   className="border-t border-slate-200 bg-slate-50/90 px-5 py-4"
                                 >
-                                  <div className="mb-3 flex items-center justify-between gap-2">
-                                    <div className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-                                      Changes
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                      {isFail && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            const breaking = (chk.diff_result?.changes || []).filter(
-                                              (c) => c.severity === "breaking"
-                                            );
-                                            const details = chk.diff_result?.affectedConsumerDetails || [];
-                                            const affected = Array.from(
-                                              new Set(breaking.flatMap((c) => c.affectedConsumers || []))
-                                            ).map((name) => {
-                                              const d = details.find((x) => x.service === name);
-                                              const svc = services.find((s) => s.name === name);
-                                              const meta = [
-                                                d?.ownerTeam ?? svc?.ownerTeam ?? svc?.owner_team,
-                                                d?.slackChannel ?? svc?.slackChannel ?? svc?.slack_channel,
-                                                d?.contactEmail ?? svc?.contactEmail ?? svc?.contact_email,
-                                              ].filter(Boolean);
-                                              return meta.length ? `${name} (${meta.join(" · ")})` : name;
-                                            });
-                                            const link = `${window.location.origin}${buildDashboardPath({
-                                              tab: "checks",
-                                              checkId: chk.id,
-                                            })}`;
-                                            const lines = [
-                                              `Breaking contract change on ${chk.service_name || chk.service_id} (${chk.endpoint}, ${chk.from_version || "none"} -> ${chk.to_version})`,
-                                              ...(affected.length ? [`Impacted: ${affected.join(", ")}`] : []),
-                                              ...breaking.map((c) => `- ${c.path}: ${c.detail}`),
-                                              ...(chk.diff_result?.migrationSteps?.length
-                                                ? ["Migration:", ...chk.diff_result.migrationSteps.map((s) => `- ${s}`)]
-                                                : []),
-                                              `Inspect diff: ${link}`,
-                                            ];
-                                            navigator.clipboard.writeText(lines.join("\n"));
-                                            showToast("Team alert summary copied.", "success");
-                                          }}
-                                          className="cg-btn-ghost px-2 py-1 text-xs"
-                                        >
-                                          <Copy size={12} />
-                                          Copy Team Ping
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          const link = `${window.location.origin}${buildDashboardPath({
-                                            tab: "checks",
-                                            checkId: chk.id,
-                                          })}`;
-                                          navigator.clipboard.writeText(link);
-                                          showToast("Check link copied.", "success");
-                                        }}
-                                        className="cg-btn-ghost px-2 py-1 text-xs"
-                                      >
-                                        <Link2 size={12} />
-                                        Copy Link
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {chk.diff_result.changes.length === 0 ? (
-                                    <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
-                                      <Check size={15} />
-                                      No breaking changes found.
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-2.5">
-                                      {chk.diff_result.changes.map((change, idx) => {
-                                        const isBreaking = change.severity === "breaking";
-                                        return (
-                                          <div
-                                            key={idx}
-                                            className={`rounded-lg border bg-white p-3.5 ${
-                                              isBreaking
-                                                ? "border-rose-200 border-l-4 border-l-rose-500"
-                                                : "border-slate-200 border-l-4 border-l-emerald-500"
-                                            }`}
-                                          >
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <div className="flex items-center gap-2">
-                                                <span
-                                                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                                                    isBreaking
-                                                      ? "bg-rose-100 text-rose-700"
-                                                      : "bg-emerald-100 text-emerald-700"
-                                                  }`}
-                                                >
-                                                  {change.severity}
-                                                </span>
-                                                <code className="text-sm font-semibold text-slate-900">
-                                                  {change.path}
-                                                </code>
-                                              </div>
-
-                                              {change.affectedConsumers && change.affectedConsumers.length > 0 && (
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                  <span className="text-xs font-medium text-slate-500">
-                                                    Affected:
-                                                  </span>
-                                                  {change.affectedConsumers.map((c, i) => {
-                                                    const detail =
-                                                      chk.diff_result?.affectedConsumerDetails?.find(
-                                                        (d) => d.service === c
-                                                      );
-                                                    const svc = services.find((s) => s.name === c);
-                                                    const ownerTeam =
-                                                      detail?.ownerTeam ??
-                                                      svc?.ownerTeam ??
-                                                      svc?.owner_team;
-                                                    const slackChannel =
-                                                      detail?.slackChannel ??
-                                                      svc?.slackChannel ??
-                                                      svc?.slack_channel;
-                                                    const contactEmail =
-                                                      detail?.contactEmail ??
-                                                      svc?.contactEmail ??
-                                                      svc?.contact_email;
-                                                    const meta = [
-                                                      ownerTeam,
-                                                      slackChannel,
-                                                      contactEmail,
-                                                    ].filter(Boolean);
-                                                    return (
-                                                      <span
-                                                        key={i}
-                                                        className="inline-flex flex-wrap items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-xs font-medium text-rose-700"
-                                                      >
-                                                        <span>{c}</span>
-                                                        {meta.length > 0 && (
-                                                          <span className="font-sans text-[11px] font-normal text-rose-600">
-                                                            ({meta.join(" · ")})
-                                                          </span>
-                                                        )}
-                                                      </span>
-                                                    );
-                                                  })}
-                                                </div>
-                                              )}
-                                            </div>
-                                            <p className="mt-1.5 text-xs text-slate-600">
-                                              {change.detail}
-                                            </p>
-                                          </div>
-                                        );
-                                      })}
-
-                                      {chk.diff_result?.staleConsumers &&
-                                        chk.diff_result.staleConsumers.length > 0 && (
-                                          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5">
-                                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-800 uppercase">
-                                              <AlertTriangle size={12} />
-                                              Stale Telemetry Warning
-                                            </div>
-                                            <ul className="list-disc space-y-1 pl-4 text-xs text-amber-900">
-                                              {chk.diff_result.staleConsumers.map((s, idx) => (
-                                                <li key={idx}>
-                                                  <span className="font-mono font-semibold">
-                                                    {s.consumerService}
-                                                  </span>{" "}
-                                                  last reported {s.daysSinceLastReport}d ago
-                                                  (threshold: {s.thresholdDays}d).
-                                                </li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        )}
-
-                                      {chk.diff_result?.migrationSteps &&
-                                        chk.diff_result.migrationSteps.length > 0 && (
-                                          <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5">
-                                            <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-indigo-700 uppercase">
-                                              Suggested Migration (Expand & Contract)
-                                            </div>
-                                            <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
-                                              {chk.diff_result.migrationSteps.map((step, idx) => (
-                                                <li key={idx}>{step}</li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        )}
-                                    </div>
-                                  )}
+                                  {renderCheckDiff(chk)}
                                 </td>
                               </tr>
                             )}
@@ -3301,21 +3493,21 @@ npm run ci:check`}
       >
         <div className="space-y-5">
           {/* Active User Card */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
                   {currentUser.name.charAt(0).toUpperCase()}
                 </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{currentUser.name}</div>
-                  <div className="text-xs text-slate-500">{currentUser.email}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900">{currentUser.name}</div>
+                  <div className="truncate text-xs text-slate-500">{currentUser.email}</div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="cg-btn-secondary border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-100"
+                className="cg-btn-secondary shrink-0 border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-100"
               >
                 <LogOut size={13} />
                 Sign Out
@@ -3361,8 +3553,8 @@ npm run ci:check`}
                 <Bell size={13} className="text-indigo-600" />
                 Alerts & Field Retention
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_95px_95px]">
-                <div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_95px_95px]">
+                <div className="col-span-2 sm:col-span-1">
                   <label className="mb-1 block text-[11px] text-slate-500">
                     Alert Webhook URL (Slack / Discord)
                   </label>
@@ -3450,7 +3642,7 @@ npm run ci:check`}
 
           {/* Switch / Register Form */}
           <div className="border-t border-slate-200 pt-4">
-            <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <div className="mb-3 grid w-full grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto">
               <button
                 type="button"
                 onClick={() => {
@@ -3578,7 +3770,7 @@ npm run ci:check`}
                   <p className="font-medium text-slate-800">GitHub OAuth is not configured yet.</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     Create a GitHub OAuth App with callback{" "}
-                    <code className="rounded bg-white px-1.5 py-0.5">
+                    <code className="break-all rounded bg-white px-1.5 py-0.5">
                       http://localhost:4000/auth/github/callback
                     </code>{" "}
                     and set <code className="rounded bg-white px-1.5 py-0.5">GITHUB_CLIENT_ID</code>{" "}
@@ -3608,7 +3800,7 @@ npm run ci:check`}
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
               <div className="flex items-center gap-2 text-xs text-slate-700">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 <span>
