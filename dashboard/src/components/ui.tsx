@@ -118,7 +118,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () =
 
   return (
     <div
-      className={`fixed inset-x-3 bottom-3 z-500 flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg sm:inset-x-auto sm:right-5 sm:bottom-5 sm:max-w-md ${styles}`}
+      className={`fixed inset-x-3 bottom-[70px] z-500 flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg md:inset-x-auto md:right-5 md:bottom-5 md:max-w-md ${styles}`}
     >
       <Icon size={16} className={`shrink-0 ${iconColor}`} />
       <span className="flex-1 leading-snug">{toast.message}</span>

@@ -1798,6 +1798,54 @@ npm run ci:check`}
   }
 
   // 3. Authenticated Workspace Dashboard
+  const navTabs = [
+    {
+      id: "overview",
+      label: "Overview",
+      shortLabel: "Overview",
+      icon: LayoutDashboard,
+      count: null,
+    },
+    {
+      id: "services",
+      label: "Services",
+      shortLabel: "Services",
+      icon: Server,
+      count: services.length,
+      tour: "tab-services",
+    },
+    {
+      id: "contracts",
+      label: "Contracts",
+      shortLabel: "Contracts",
+      icon: FileCode,
+      count: contracts.length > 0 ? contracts.length : null,
+      tour: "tab-contracts",
+    },
+    {
+      id: "checks",
+      label: "Checks",
+      shortLabel: "Checks",
+      icon: Activity,
+      count: checks.length,
+      tour: "tab-checks",
+    },
+    {
+      id: "insights",
+      label: "Insights & Schema",
+      shortLabel: "Insights",
+      icon: Sparkles,
+      count: null,
+    },
+    {
+      id: "graph",
+      label: "Graph & Simulator",
+      shortLabel: "Graph",
+      icon: Share2,
+      count: null,
+    },
+  ];
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-slate-50">
       <Toast
@@ -1992,49 +2040,9 @@ npm run ci:check`}
             </div>
           </div>
 
-          {/* Sub-bar: Clean Tab Navigation */}
-          <nav className="cg-no-scrollbar -mb-px flex items-center gap-0.5 overflow-x-auto sm:gap-1">
-            {[
-              {
-                id: "overview",
-                label: "Overview",
-                icon: LayoutDashboard,
-                count: null,
-              },
-              {
-                id: "services",
-                label: "Services",
-                icon: Server,
-                count: services.length,
-                tour: "tab-services",
-              },
-              {
-                id: "contracts",
-                label: "Contracts",
-                icon: FileCode,
-                count: contracts.length > 0 ? contracts.length : null,
-                tour: "tab-contracts",
-              },
-              {
-                id: "checks",
-                label: "Checks",
-                icon: Activity,
-                count: checks.length,
-                tour: "tab-checks",
-              },
-              {
-                id: "insights",
-                label: "Insights & Schema",
-                icon: Sparkles,
-                count: null,
-              },
-              {
-                id: "graph",
-                label: "Graph & Simulator",
-                icon: Share2,
-                count: null,
-              },
-            ].map((tab) => {
+          {/* Sub-bar: Desktop & Tablet Tab Navigation (mobile uses fixed bottom bar) */}
+          <nav className="-mb-px hidden items-center gap-1 md:flex">
+            {navTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
@@ -2043,14 +2051,15 @@ npm run ci:check`}
                   type="button"
                   data-tour={tab.tour}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors sm:gap-2 sm:px-3 ${
+                  className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
                     isActive
                       ? "border-indigo-600 text-indigo-600"
                       : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"
                   }`}
                 >
                   <Icon size={14} />
-                  <span>{tab.label}</span>
+                  <span className="lg:hidden">{tab.shortLabel}</span>
+                  <span className="hidden lg:inline">{tab.label}</span>
                   {tab.count !== null && (
                     <span
                       className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
@@ -2077,15 +2086,55 @@ npm run ci:check`}
                 }`}
               >
                 <Compass size={14} />
-                <span className="hidden sm:inline">Guide</span>
+                <span>Guide</span>
               </button>
             )}
           </nav>
         </div>
       </header>
 
+      {/* Mobile Bottom Navigation (zero sideways scrolling) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-100 grid grid-cols-6 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs md:hidden"
+      >
+        {navTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              data-tour={tab.tour}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 border-t-2 px-1 py-2 text-[10px] font-medium transition-colors ${
+                isActive
+                  ? "border-indigo-600 text-indigo-600"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <span className="relative">
+                <Icon size={17} />
+                {tab.count !== null && tab.count > 0 && (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 min-w-[15px] rounded-full px-1 text-center font-mono text-[9px] leading-[15px] font-semibold ${
+                      isActive
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {tab.count > 99 ? "99+" : tab.count}
+                  </span>
+                )}
+              </span>
+              <span className="max-w-full truncate leading-none">{tab.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 py-5 sm:px-6 sm:py-7">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-5 pb-20 sm:px-6 md:py-7">
         {/* TAB 0: OVERVIEW */}
         {activeTab === "overview" && (
           <OverviewTab
