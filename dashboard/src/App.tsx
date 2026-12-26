@@ -248,6 +248,7 @@ export default function App() {
   // Workspace Alert & TTL Settings
   const [settingsWebhookUrl, setSettingsWebhookUrl] = useState("");
   const [settingsTtlDays, setSettingsTtlDays] = useState(30);
+  const [settingsStaleDays, setSettingsStaleDays] = useState(14);
   const [savingSettings, setSavingSettings] = useState(false);
   const [checklistProgress, setChecklistProgress] = useState<Record<string, boolean>>({});
   const [checklistCompleted, setChecklistCompleted] = useState(false);
@@ -729,6 +730,7 @@ export default function App() {
         body: JSON.stringify({
           alertWebhookUrl: settingsWebhookUrl.trim(),
           consumerTtlDays: Number(settingsTtlDays) || 30,
+          staleTelemetryDays: Number(settingsStaleDays) || 14,
         }),
       });
       const data = await res.json();
@@ -765,8 +767,14 @@ export default function App() {
     if (currentUser) {
       setSettingsWebhookUrl(currentUser.alertWebhookUrl || "");
       setSettingsTtlDays(currentUser.consumerTtlDays || 30);
+      setSettingsStaleDays(currentUser.staleTelemetryDays || 14);
     }
-  }, [currentUser?.id, currentUser?.alertWebhookUrl, currentUser?.consumerTtlDays]);
+  }, [
+    currentUser?.id,
+    currentUser?.alertWebhookUrl,
+    currentUser?.consumerTtlDays,
+    currentUser?.staleTelemetryDays,
+  ]);
 
   useEffect(() => {
     if (!selectedService || !isLiveConnected || !currentUser) return;
@@ -2450,37 +2458,60 @@ npm run ci:check`}
                           Active Consumers ({serviceConsumers.length})
                         </h3>
                         <div className="space-y-2">
-                          {serviceConsumers.map((c) => (
-                            <div
-                              key={c.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-semibold text-slate-900">
-                                  {c.consumerService}
-                                </span>
-                                <code className="text-slate-500">{c.endpoint}</code>
-                                <div className="flex flex-wrap gap-1">
-                                  {(c.fieldsUsed || []).map((f) => (
-                                    <span
-                                      key={f}
-                                      className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-700 ring-1 ring-slate-200"
-                                    >
-                                      {f}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteConsumerUsage(c.id)}
-                                title="Remove consumer usage"
-                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          {serviceConsumers.map((c) => {
+                            const staleThreshold = currentUser?.staleTelemetryDays || 14;
+                            const daysSince = c.lastReportedAt
+                              ? Math.floor(
+                                  (Date.now() - Date.parse(c.lastReportedAt)) /
+                                    (24 * 60 * 60 * 1000)
+                                )
+                              : 0;
+                            const isStale = Boolean(c.lastReportedAt) && daysSince >= staleThreshold;
+                            return (
+                              <div
+                                key={c.id}
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                  isStale
+                                    ? "border-amber-200 bg-amber-50/50"
+                                    : "border-slate-200 bg-slate-50/70"
+                                }`}
                               >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          ))}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-slate-900">
+                                    {c.consumerService}
+                                  </span>
+                                  {isStale && (
+                                    <span
+                                      title={`Last reported ${daysSince} days ago (threshold: ${staleThreshold}d)`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800"
+                                    >
+                                      <AlertTriangle size={10} />
+                                      Stale ({daysSince}d)
+                                    </span>
+                                  )}
+                                  <code className="text-slate-500">{c.endpoint}</code>
+                                  <div className="flex flex-wrap gap-1">
+                                    {(c.fieldsUsed || []).map((f) => (
+                                      <span
+                                        key={f}
+                                        className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-700 ring-1 ring-slate-200"
+                                      >
+                                        {f}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteConsumerUsage(c.id)}
+                                  title="Remove consumer usage"
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -2816,6 +2847,27 @@ npm run ci:check`}
                                         );
                                       })}
 
+                                      {chk.diff_result?.staleConsumers &&
+                                        chk.diff_result.staleConsumers.length > 0 && (
+                                          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5">
+                                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-800 uppercase">
+                                              <AlertTriangle size={12} />
+                                              Stale Telemetry Warning
+                                            </div>
+                                            <ul className="list-disc space-y-1 pl-4 text-xs text-amber-900">
+                                              {chk.diff_result.staleConsumers.map((s, idx) => (
+                                                <li key={idx}>
+                                                  <span className="font-mono font-semibold">
+                                                    {s.consumerService}
+                                                  </span>{" "}
+                                                  last reported {s.daysSinceLastReport}d ago
+                                                  (threshold: {s.thresholdDays}d).
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        )}
+
                                       {chk.diff_result?.migrationSteps &&
                                         chk.diff_result.migrationSteps.length > 0 && (
                                           <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5">
@@ -2850,6 +2902,7 @@ npm run ci:check`}
           <InsightsTab
             apiFetch={apiFetch}
             services={services}
+            environment={environment}
             showToast={showToast}
             onContractsImported={fetchData}
             onSimulateEndpoint={(service, endpoint) =>
@@ -3308,7 +3361,7 @@ npm run ci:check`}
                 <Bell size={13} className="text-indigo-600" />
                 Alerts & Field Retention
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_110px]">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_95px_95px]">
                 <div>
                   <label className="mb-1 block text-[11px] text-slate-500">
                     Alert Webhook URL (Slack / Discord)
@@ -3323,7 +3376,7 @@ npm run ci:check`}
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] text-slate-500">
-                    Field TTL (days)
+                    Field TTL (d)
                   </label>
                   <input
                     type="number"
@@ -3331,6 +3384,19 @@ npm run ci:check`}
                     max={365}
                     value={settingsTtlDays}
                     onChange={(e) => setSettingsTtlDays(Number(e.target.value) || 1)}
+                    className="cg-input py-1.5 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-500">
+                    Stale Warn (d)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={settingsStaleDays}
+                    onChange={(e) => setSettingsStaleDays(Number(e.target.value) || 1)}
                     className="cg-input py-1.5 font-mono text-xs"
                   />
                 </div>

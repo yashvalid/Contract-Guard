@@ -11,8 +11,14 @@ import {
   FileJson,
   Sparkles,
   Share2,
+  AlertTriangle,
 } from "lucide-react";
-import type { ServiceItem, ToastType } from "./types.ts";
+import type {
+  RuntimeDriftItem,
+  ServiceItem,
+  StaleConsumerWarning,
+  ToastType,
+} from "./types.ts";
 
 interface UnusedFieldEntry {
   path: string;
@@ -32,6 +38,7 @@ interface EndpointUnusedReport {
   consumerCount: number;
   totalFields: number;
   unusedCount: number;
+  staleConsumers?: StaleConsumerWarning[];
   fields: UnusedFieldEntry[];
 }
 
@@ -42,13 +49,17 @@ interface UnusedFieldsReport {
     usedFields: number;
     unusedFields: number;
     unusedPercent: number;
+    staleConsumerCount?: number;
   };
+  staleThresholdDays?: number;
+  staleConsumers?: StaleConsumerWarning[];
   endpoints: EndpointUnusedReport[];
 }
 
 interface InsightsTabProps {
   apiFetch: (url: string, options?: RequestInit) => Promise<Response>;
   services: ServiceItem[];
+  environment?: string;
   showToast: (message: string, type?: ToastType) => void;
   onContractsImported?: () => void;
   onSimulateEndpoint?: (service: string, endpoint: string) => void;
@@ -94,11 +105,13 @@ const SAMPLE_OPENAPI = JSON.stringify(
 export default function InsightsTab({
   apiFetch,
   services,
+  environment = "production",
   showToast,
   onContractsImported,
   onSimulateEndpoint,
 }: InsightsTabProps) {
   const [report, setReport] = useState<UnusedFieldsReport | null>(null);
+  const [drifts, setDrifts] = useState<RuntimeDriftItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -126,10 +139,26 @@ export default function InsightsTab({
   async function fetchReport() {
     setLoading(true);
     try {
-      const qs = serviceFilter ? `?service=${encodeURIComponent(serviceFilter)}` : "";
-      const res = await apiFetch(`/api/insights/unused-fields${qs}`);
-      if (!res.ok) throw new Error("Failed to load unused field insights");
-      setReport((await res.json()) as UnusedFieldsReport);
+      const params = new URLSearchParams();
+      if (serviceFilter) params.set("service", serviceFilter);
+      if (environment) params.set("environment", environment);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+
+      const driftParams = new URLSearchParams();
+      if (serviceFilter) driftParams.set("producer", serviceFilter);
+      if (environment) driftParams.set("environment", environment);
+      const driftQs = driftParams.toString() ? `?${driftParams.toString()}` : "";
+
+      const [insightsRes, driftRes] = await Promise.all([
+        apiFetch(`/api/insights/unused-fields${qs}`),
+        apiFetch(`/api/drift${driftQs}`),
+      ]);
+      if (!insightsRes.ok) throw new Error("Failed to load unused field insights");
+      setReport((await insightsRes.json()) as UnusedFieldsReport);
+      if (driftRes.ok) {
+        const driftData = await driftRes.json();
+        setDrifts(Array.isArray(driftData) ? driftData : []);
+      }
     } catch (err) {
       showToast(errorMessage(err), "danger");
     } finally {
@@ -137,10 +166,22 @@ export default function InsightsTab({
     }
   }
 
+  async function handleDismissDrift(driftId: string) {
+    try {
+      const res = await apiFetch(`/api/drift/${driftId}`, { method: "DELETE" });
+      if (res.ok) {
+        setDrifts((prev) => prev.filter((d) => d.id !== driftId));
+        showToast("Runtime drift dismissed.", "info");
+      }
+    } catch (err) {
+      showToast(errorMessage(err), "danger");
+    }
+  }
+
   useEffect(() => {
     fetchReport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serviceFilter]);
+  }, [serviceFilter, environment]);
 
   async function handleImport(e: React.FormEvent) {
     e.preventDefault();
@@ -317,6 +358,78 @@ export default function InsightsTab({
           <div className="mt-1 text-2xl font-semibold text-slate-900">{summary.unusedPercent}%</div>
         </div>
       </div>
+
+      {/* Stale Telemetry Warnings */}
+      {report?.staleConsumers && report.staleConsumers.length > 0 && (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-amber-900">
+            <AlertTriangle size={14} className="text-amber-600" />
+            Stale Consumer Telemetry ({report.staleConsumers.length}) — threshold:{" "}
+            {report.staleThresholdDays ?? 14}d
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {report.staleConsumers.map((s) => (
+              <span
+                key={`${s.consumerService}:${s.producerService}:${s.endpoint}`}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-white px-2.5 py-1 text-xs text-amber-900"
+              >
+                <span className="font-mono font-semibold">{s.consumerService}</span>
+                <span className="text-slate-400">→</span>
+                <span className="font-mono text-slate-600">{s.endpoint}</span>
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800">
+                  {s.daysSinceLastReport}d stale
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Runtime Schema Drift Events */}
+      {drifts.length > 0 && (
+        <div className="cg-card mb-6 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-rose-100 bg-rose-50/60 px-5 py-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-rose-900">
+              <AlertTriangle size={14} className="text-rose-600" />
+              Production Runtime Schema Drift ({drifts.length})
+            </div>
+            <span className="font-mono text-[11px] text-rose-700">{environment}</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {drifts.map((d) => (
+              <div
+                key={d.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 uppercase">
+                      {d.kind.replace(/_/g, " ")}
+                    </span>
+                    <code className="font-semibold text-slate-900">{d.path}</code>
+                    <span className="text-slate-500">
+                      on <span className="font-mono text-slate-800">{d.producerService}</span>{" "}
+                      <code className="text-slate-600">{d.endpoint}</code>
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Reported by <span className="font-mono text-slate-700">{d.consumerService}</span>
+                    {d.expected && d.actual ? ` · expected ${d.expected}, got ${d.actual}` : ""}
+                    {` · ${d.occurrences}×`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDismissDrift(d.id)}
+                  className="cg-btn-ghost px-2 py-1 text-xs text-slate-500 hover:text-rose-600"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Endpoints list */}
       {visibleEndpoints.length === 0 ? (

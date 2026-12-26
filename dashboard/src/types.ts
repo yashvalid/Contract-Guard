@@ -21,6 +21,32 @@ export interface SchemaField {
   items?: SchemaField;
 }
 
+export interface StaleConsumerWarning {
+  consumerService: string;
+  producerService: string;
+  endpoint: string;
+  lastReportedAt: string;
+  daysSinceLastReport: number;
+  thresholdDays: number;
+}
+
+export interface RuntimeDriftItem {
+  id: string;
+  consumerService: string;
+  producerService: string;
+  endpoint: string;
+  interactionType: InteractionType;
+  environment: string;
+  contractVersion: string | null;
+  kind: "undeclared_field" | "type_mismatch" | "unexpected_null" | "missing_required";
+  path: string;
+  expected: string | null;
+  actual: string | null;
+  occurrences: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
 export interface DashboardUser {
   id: string;
   name: string;
@@ -33,6 +59,7 @@ export interface DashboardUser {
   githubAvatarUrl?: string | null;
   alertWebhookUrl?: string;
   consumerTtlDays?: number;
+  staleTelemetryDays?: number;
   createdAt?: string;
 }
 
@@ -112,6 +139,7 @@ export interface CheckItem {
     toVersion?: string;
     affectedConsumerDetails?: ServiceOwnership[];
     migrationSteps?: string[];
+    staleConsumers?: StaleConsumerWarning[];
   };
   triggered_by?: string | null;
   created_at?: string;
