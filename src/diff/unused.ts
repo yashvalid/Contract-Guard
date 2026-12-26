@@ -1,6 +1,47 @@
 import { flattenSchema } from "./flatten.js";
 import { endpointsMatch, getAffectedConsumers } from "./engine.js";
-import type { ConsumerUsage, ContractSchema, FieldType, InteractionType } from "../types.js";
+import type {
+  ConsumerUsage,
+  ContractSchema,
+  FieldType,
+  InteractionType,
+  StaleConsumerWarning,
+} from "../types.js";
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function detectStaleConsumers(
+  consumers: ConsumerUsage[] = [],
+  thresholdDays = 14,
+  nowMs = Date.now()
+): StaleConsumerWarning[] {
+  const safeThreshold = Math.max(1, thresholdDays);
+  const warnings: StaleConsumerWarning[] = [];
+
+  for (const consumer of consumers) {
+    if (!consumer.lastReportedAt) continue;
+    const reportedMs =
+      consumer.lastReportedAt instanceof Date
+        ? consumer.lastReportedAt.getTime()
+        : Date.parse(String(consumer.lastReportedAt));
+    if (Number.isNaN(reportedMs)) continue;
+
+    const elapsedMs = nowMs - reportedMs;
+    const daysSinceLastReport = Math.floor(elapsedMs / MS_PER_DAY);
+    if (daysSinceLastReport >= safeThreshold) {
+      warnings.push({
+        consumerService: consumer.consumerService,
+        producerService: consumer.producerService,
+        endpoint: consumer.endpoint,
+        lastReportedAt: new Date(reportedMs).toISOString(),
+        daysSinceLastReport,
+        thresholdDays: safeThreshold,
+      });
+    }
+  }
+
+  return warnings.sort((a, b) => b.daysSinceLastReport - a.daysSinceLastReport);
+}
 
 export interface UnusedFieldEntry {
   path: string;
@@ -20,6 +61,7 @@ export interface EndpointUnusedReport {
   consumerCount: number;
   totalFields: number;
   unusedCount: number;
+  staleConsumers: StaleConsumerWarning[];
   fields: UnusedFieldEntry[];
 }
 
@@ -30,7 +72,10 @@ export interface UnusedFieldsReport {
     usedFields: number;
     unusedFields: number;
     unusedPercent: number;
+    staleConsumerCount: number;
   };
+  staleThresholdDays: number;
+  staleConsumers: StaleConsumerWarning[];
   endpoints: EndpointUnusedReport[];
 }
 
@@ -50,11 +95,16 @@ type ContractInput =
  */
 export function analyzeUnusedFields(
   latestContracts: ContractInput[] = [],
-  consumers: ConsumerUsage[] = []
+  consumers: ConsumerUsage[] = [],
+  options: { staleThresholdDays?: number; nowMs?: number } = {}
 ): UnusedFieldsReport {
+  const staleThresholdDays = options.staleThresholdDays ?? 14;
+  const nowMs = options.nowMs ?? Date.now();
   const endpoints: EndpointUnusedReport[] = [];
   let totalFields = 0;
   let unusedFields = 0;
+  const allStale: StaleConsumerWarning[] = [];
+  const seenStaleKeys = new Set<string>();
 
   for (const contract of latestContracts) {
     const wrapped = "schema" in contract && contract.schema ? contract.schema : null;
@@ -103,6 +153,14 @@ export function analyzeUnusedFields(
     }
 
     const endpointUnused = fields.filter((f) => f.safeToRemove).length;
+    const endpointStale = detectStaleConsumers(relevantConsumers, staleThresholdDays, nowMs);
+    for (const s of endpointStale) {
+      const key = `${s.consumerService}:${s.producerService}:${s.endpoint}`;
+      if (!seenStaleKeys.has(key)) {
+        seenStaleKeys.add(key);
+        allStale.push(s);
+      }
+    }
     endpoints.push({
       service,
       endpoint,
@@ -111,9 +169,19 @@ export function analyzeUnusedFields(
       consumerCount: relevantConsumers.length,
       totalFields: fields.length,
       unusedCount: endpointUnused,
+      staleConsumers: endpointStale,
       fields,
     });
   }
+
+  for (const s of detectStaleConsumers(consumers, staleThresholdDays, nowMs)) {
+    const key = `${s.consumerService}:${s.producerService}:${s.endpoint}`;
+    if (!seenStaleKeys.has(key)) {
+      seenStaleKeys.add(key);
+      allStale.push(s);
+    }
+  }
+  allStale.sort((a, b) => b.daysSinceLastReport - a.daysSinceLastReport);
 
   return {
     summary: {
@@ -122,7 +190,10 @@ export function analyzeUnusedFields(
       usedFields: totalFields - unusedFields,
       unusedFields,
       unusedPercent: totalFields > 0 ? Math.round((unusedFields / totalFields) * 100) : 0,
+      staleConsumerCount: allStale.length,
     },
+    staleThresholdDays,
+    staleConsumers: allStale,
     endpoints,
   };
 }

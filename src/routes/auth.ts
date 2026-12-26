@@ -130,9 +130,10 @@ authRouter.post("/regenerate-api-key", authenticateUser, async (req, res) => {
 // PUT /auth/settings
 authRouter.put("/settings", authenticateUser, async (req, res) => {
   try {
-    const { alertWebhookUrl, consumerTtlDays } = (req.body || {}) as {
+    const { alertWebhookUrl, consumerTtlDays, staleTelemetryDays } = (req.body || {}) as {
       alertWebhookUrl?: string;
       consumerTtlDays?: number | string;
+      staleTelemetryDays?: number | string;
     };
     if (alertWebhookUrl && typeof alertWebhookUrl === "string" && alertWebhookUrl.trim()) {
       try {
@@ -145,6 +146,7 @@ authRouter.put("/settings", authenticateUser, async (req, res) => {
     const updatedUser = await updateWorkspaceSettings(req.user!.id, {
       alertWebhookUrl: alertWebhookUrl ?? req.user!.alertWebhookUrl,
       consumerTtlDays: consumerTtlDays ?? req.user!.consumerTtlDays,
+      staleTelemetryDays: staleTelemetryDays ?? req.user!.staleTelemetryDays,
     });
     res.json({ user: updatedUser });
   } catch (err) {

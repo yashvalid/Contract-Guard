@@ -17,6 +17,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS github_username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_avatar_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_webhook_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS consumer_ttl_days INTEGER DEFAULT 30;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS stale_telemetry_days INTEGER DEFAULT 14;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);
@@ -160,3 +161,24 @@ CREATE TABLE IF NOT EXISTS checks (
 );
 
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'production';
+
+CREATE TABLE IF NOT EXISTS runtime_drifts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  consumer_service TEXT NOT NULL,
+  producer_service TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  interaction_type TEXT NOT NULL DEFAULT 'http_response',
+  environment TEXT NOT NULL DEFAULT 'production',
+  contract_version TEXT,
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  expected TEXT,
+  actual TEXT,
+  occurrences INTEGER NOT NULL DEFAULT 1,
+  first_seen_at TIMESTAMPTZ DEFAULT now(),
+  last_seen_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (user_id, consumer_service, producer_service, endpoint, interaction_type, environment, kind, path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_runtime_drifts_user_env ON runtime_drifts (user_id, environment, last_seen_at DESC);

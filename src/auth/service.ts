@@ -34,6 +34,7 @@ interface UserRow {
   github_avatar_url?: string | null;
   alert_webhook_url?: string | null;
   consumer_ttl_days?: number | string | null;
+  stale_telemetry_days?: number | string | null;
   created_at: Date | string;
 }
 
@@ -241,12 +242,13 @@ function formatUserRow(u: UserRow): User {
     githubAvatarUrl: u.github_avatar_url || null,
     alertWebhookUrl: u.alert_webhook_url || "",
     consumerTtlDays: Number(u.consumer_ttl_days) || 30,
+    staleTelemetryDays: Number(u.stale_telemetry_days) || 14,
     createdAt: u.created_at,
   };
 }
 
 const USER_SELECT_COLS = `id, name, email, api_key, checklist_progress, checklist_completed,
-  github_access_token, github_username, github_avatar_url, alert_webhook_url, consumer_ttl_days, created_at`;
+  github_access_token, github_username, github_avatar_url, alert_webhook_url, consumer_ttl_days, stale_telemetry_days, created_at`;
 
 /**
  * Fetch user by ID
@@ -277,19 +279,26 @@ export async function updateWorkspaceSettings(
   {
     alertWebhookUrl,
     consumerTtlDays,
-  }: { alertWebhookUrl?: string; consumerTtlDays?: number | string }
+    staleTelemetryDays,
+  }: {
+    alertWebhookUrl?: string;
+    consumerTtlDays?: number | string;
+    staleTelemetryDays?: number | string;
+  }
 ): Promise<User> {
   const cleanUrl =
     typeof alertWebhookUrl === "string" ? alertWebhookUrl.trim() || null : null;
   const ttl = Math.max(1, Math.min(365, Number(consumerTtlDays) || 30));
+  const staleDays = Math.max(1, Math.min(365, Number(staleTelemetryDays) || 14));
 
   const result = await pool.query<UserRow>(
     `UPDATE users
      SET alert_webhook_url = $1,
-         consumer_ttl_days = $2
-     WHERE id = $3
+         consumer_ttl_days = $2,
+         stale_telemetry_days = $3
+     WHERE id = $4
      RETURNING ${USER_SELECT_COLS}`,
-    [cleanUrl, ttl, userId]
+    [cleanUrl, ttl, staleDays, userId]
   );
   if (result.rows.length === 0) throw new Error("User not found");
   return formatUserRow(result.rows[0]);
