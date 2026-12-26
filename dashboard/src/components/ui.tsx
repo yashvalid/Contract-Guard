@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Plus,
-  Shield,
   Sparkles,
   X,
 } from "lucide-react";
@@ -15,13 +14,42 @@ export function errorMessage(err: unknown): string {
 }
 
 export function BrandMark({ size = 32 }: { size?: number }) {
+  const gradId = useId();
   return (
-    <div
-      className="flex shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-xs"
-      style={{ width: size, height: size }}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="shrink-0 shadow-xs"
+      style={{ borderRadius: Math.max(5, Math.round(size * 0.25)) }}
     >
-      <Shield size={Math.round(size * 0.56)} className="text-indigo-400" strokeWidth={2.2} />
-    </div>
+      <defs>
+        <linearGradient id={gradId} x1="16" y1="6" x2="27" y2="26" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#818cf8" />
+          <stop offset="1" stopColor="#4f46e5" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="8" fill="#0f172a" />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="#ffffff" strokeOpacity="0.1" />
+      <path
+        d="M14.5 7.5L7.5 11.5V20.5L14.5 24.5"
+        stroke="#f8fafc"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M18.2 7.8L24.5 11.5V12.2M24.5 16H17.8M24.5 16V20.5L17.5 24.5"
+        stroke={`url(#${gradId})`}
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="13.5" cy="16" r="2" fill="#34d399" />
+    </svg>
   );
 }
 
