@@ -425,8 +425,8 @@ export default function GraphSimulatorTab({
               </span>
             </span>
 
-            <div className="flex items-center gap-1.5">
-              <div className="relative">
+            <div className="flex w-full items-center gap-1.5 sm:w-auto">
+              <div className="relative min-w-0 flex-1 sm:flex-none">
                 <Search
                   size={12}
                   className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400"
@@ -436,10 +436,10 @@ export default function GraphSimulatorTab({
                   placeholder="Find service..."
                   value={nodeSearch}
                   onChange={(e) => setNodeSearch(e.target.value)}
-                  className="cg-input w-36 py-1 pl-7 text-xs"
+                  className="cg-input w-full py-1 pl-7 text-xs sm:w-36"
                 />
               </div>
-              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+              <div className="inline-flex shrink-0 items-center rounded-lg border border-slate-200 bg-white p-0.5">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))}
@@ -483,7 +483,7 @@ export default function GraphSimulatorTab({
                 const delta = e.deltaY < 0 ? 0.1 : -0.1;
                 setZoom((z) => Math.max(0.4, Math.min(2, Number((z + delta).toFixed(2)))));
               }}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 dragState.current = {
                   dragging: true,
                   startX: e.clientX,
@@ -492,20 +492,23 @@ export default function GraphSimulatorTab({
                   origY: pan.y,
                 };
               }}
-              onMouseMove={(e) => {
+              onPointerMove={(e) => {
                 if (!dragState.current.dragging) return;
                 setPan({
                   x: dragState.current.origX + (e.clientX - dragState.current.startX) / zoom,
                   y: dragState.current.origY + (e.clientY - dragState.current.startY) / zoom,
                 });
               }}
-              onMouseUp={() => {
+              onPointerUp={() => {
                 dragState.current.dragging = false;
               }}
-              onMouseLeave={() => {
+              onPointerCancel={() => {
                 dragState.current.dragging = false;
               }}
-              className="cg-dot-grid h-88 w-full cursor-grab rounded-lg bg-slate-50/70 ring-1 ring-slate-200 active:cursor-grabbing"
+              onPointerLeave={() => {
+                dragState.current.dragging = false;
+              }}
+              className="cg-dot-grid h-64 w-full cursor-grab touch-none rounded-lg bg-slate-50/70 ring-1 ring-slate-200 active:cursor-grabbing sm:h-88"
             >
               <defs>
                 <marker
@@ -741,7 +744,7 @@ export default function GraphSimulatorTab({
       </div>
 
       {/* What-If Blast Radius Simulator */}
-      <div className="cg-card p-5">
+      <div className="cg-card p-4 sm:p-5">
         <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -752,11 +755,11 @@ export default function GraphSimulatorTab({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <select
               value={simService}
               onChange={(e) => setSimService(e.target.value)}
-              className="cg-input w-auto py-1.5 font-mono text-xs"
+              className="cg-input w-full py-1.5 font-mono text-xs sm:w-auto"
             >
               {services.map((s) => (
                 <option key={s.id} value={s.name}>
@@ -773,7 +776,7 @@ export default function GraphSimulatorTab({
                 setTypeOverrides({});
                 setSimResult(null);
               }}
-              className="cg-input w-auto py-1.5 font-mono text-xs"
+              className="cg-input w-full py-1.5 font-mono text-xs sm:w-auto sm:max-w-[260px]"
               disabled={serviceContracts.length === 0}
             >
               {serviceContracts.length === 0 ? (
@@ -794,7 +797,7 @@ export default function GraphSimulatorTab({
                 setTypeOverrides({});
                 setSimResult(null);
               }}
-              className="cg-btn-secondary py-1.5 text-xs"
+              className="cg-btn-secondary flex-1 py-1.5 text-xs sm:flex-none"
             >
               <RotateCcw size={13} />
               Reset
@@ -804,7 +807,7 @@ export default function GraphSimulatorTab({
               type="button"
               onClick={runSimulation}
               disabled={!activeContract || simulating}
-              className="cg-btn-primary py-1.5 text-xs"
+              className="cg-btn-primary flex-1 py-1.5 text-xs sm:flex-none"
             >
               <Play size={13} />
               {simulating ? "Simulating..." : "Simulate Impact"}
@@ -818,7 +821,7 @@ export default function GraphSimulatorTab({
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div className="overflow-hidden rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -834,7 +837,7 @@ export default function GraphSimulatorTab({
                     return (
                       <tr key={f.path} className={isRemoved ? "bg-rose-50/40" : ""}>
                         <td
-                          className={`px-3 py-2 font-mono ${
+                          className={`break-all px-3 py-2 font-mono ${
                             isRemoved ? "text-rose-600 line-through" : "text-slate-800"
                           }`}
                         >
@@ -882,7 +885,7 @@ export default function GraphSimulatorTab({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
                       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
                         simResult.verdict === "pass"
@@ -961,7 +964,7 @@ export default function GraphSimulatorTab({
                               : "border-slate-200 bg-white text-slate-700"
                           }`}
                         >
-                          <div className="font-mono font-semibold">{ch.path}</div>
+                          <div className="break-all font-mono font-semibold">{ch.path}</div>
                           <div className="mt-0.5 text-[11px]">{ch.detail}</div>
                         </div>
                       ))}

@@ -12,6 +12,7 @@ import {
   Share2,
   Sparkles,
   Users,
+  X,
   Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -269,13 +270,13 @@ export default function CommandPalette({
 
   return (
     <div
-      className="cg-modal-backdrop items-start pt-[12vh]"
+      className="cg-modal-backdrop items-start pt-[8vh] sm:pt-[12vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="cg-modal-panel max-w-xl overflow-hidden">
-        <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-slate-200 px-3.5 py-3 sm:px-4">
           <Search size={16} className="shrink-0 text-slate-400" />
           <input
             ref={inputRef}
@@ -283,14 +284,22 @@ export default function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to a service, check, view, or action..."
-            className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="w-full min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
-          <kbd className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+          <kbd className="hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 sm:inline-block">
             ESC
           </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close quick search"
+            className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:hidden"
+          >
+            <X size={16} />
+          </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-2">
+        <div className="max-h-[65dvh] overflow-y-auto p-2 sm:max-h-96">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-400">
               No matching views, services, or checks.
@@ -337,7 +346,7 @@ export default function CommandPalette({
                         </span>
                       )}
                       {item.hint && (
-                        <span className="max-w-[180px] truncate font-mono text-[11px] text-slate-400">
+                        <span className="hidden max-w-[180px] truncate font-mono text-[11px] text-slate-400 sm:inline">
                           {item.hint}
                         </span>
                       )}
