@@ -17,7 +17,8 @@ import {
   getConsumersMatrix,
   getUnusedFieldsReport,
 } from "../registry/service.js";
-import { buildExpandContractSteps, diffContracts } from "../diff/engine.js";
+import { buildExpandContractSteps, diffContracts, endpointsMatch } from "../diff/engine.js";
+import { detectStaleConsumers } from "../diff/unused.js";
 import { extractFromHar } from "../extract/har.js";
 import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
@@ -298,10 +299,20 @@ contractRouter.post("/check", async (req, res) => {
       };
     });
     const migrationSteps = buildExpandContractSteps(diffResult.changes);
+    const matchingConsumers = consumers.filter(
+      (c) =>
+        endpointsMatch(c.endpoint, endpoint) &&
+        (!c.interactionType || c.interactionType === actualInteractionType)
+    );
+    const staleConsumers = detectStaleConsumers(
+      matchingConsumers,
+      req.user!.staleTelemetryDays || 14
+    );
     const enrichedDiffResult = {
       ...diffResult,
       ...(affectedConsumerDetails.length > 0 ? { affectedConsumerDetails } : {}),
       ...(migrationSteps.length > 0 ? { migrationSteps } : {}),
+      ...(staleConsumers.length > 0 ? { staleConsumers } : {}),
     };
 
     const savedCheck = await recordCheck(
@@ -406,7 +417,18 @@ contractRouter.get("/insights/unused-fields", async (req, res) => {
       typeof req.query.environment === "string" && req.query.environment.trim()
         ? req.query.environment.trim()
         : undefined;
-    const report = await getUnusedFieldsReport(req.user!.id, service, environment);
+    const rawStaleDays =
+      typeof req.query.staleDays === "string" ? Number.parseInt(req.query.staleDays, 10) : NaN;
+    const staleThresholdDays =
+      !Number.isNaN(rawStaleDays) && rawStaleDays > 0
+        ? rawStaleDays
+        : req.user!.staleTelemetryDays || 14;
+    const report = await getUnusedFieldsReport(
+      req.user!.id,
+      service,
+      environment,
+      staleThresholdDays
+    );
     res.status(200).json(report);
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });

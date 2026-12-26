@@ -144,6 +144,14 @@ async function runCiCheck(): Promise<void> {
           }
         }
       }
+      if (diffResult.staleConsumers && diffResult.staleConsumers.length > 0) {
+        console.warn(`Stale Telemetry Warning:`);
+        for (const stale of diffResult.staleConsumers) {
+          console.warn(
+            `  - ${stale.consumerService} last reported ${stale.daysSinceLastReport}d ago (threshold: ${stale.thresholdDays}d)`
+          );
+        }
+      }
       if (diffResult.migrationSteps && diffResult.migrationSteps.length > 0) {
         console.log(`Suggested Migration Steps (Expand & Contract):`);
         for (const step of diffResult.migrationSteps) {
@@ -219,6 +227,7 @@ export function formatPullRequestComment(
   ];
 
   const allMigrationSteps: string[] = [];
+  const allStaleWarnings: string[] = [];
 
   for (const { contract, diffResult } of results) {
     const ownerMap = new Map(
@@ -250,6 +259,19 @@ export function formatPullRequestComment(
       if (!allMigrationSteps.includes(step)) {
         allMigrationSteps.push(step);
       }
+    }
+    for (const stale of diffResult.staleConsumers || []) {
+      const msg = `\`${stale.consumerService}\` on \`${stale.endpoint}\` last reported ${stale.daysSinceLastReport}d ago (threshold: ${stale.thresholdDays}d)`;
+      if (!allStaleWarnings.includes(msg)) {
+        allStaleWarnings.push(msg);
+      }
+    }
+  }
+
+  if (allStaleWarnings.length > 0) {
+    lines.push("", "### Stale Telemetry Warnings");
+    for (const warning of allStaleWarnings) {
+      lines.push(`- ⚠️ ${warning}`);
     }
   }
 

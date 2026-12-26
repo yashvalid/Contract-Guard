@@ -662,7 +662,8 @@ export async function getServiceGraph(userId: string): Promise<{
 export async function getUnusedFieldsReport(
   userId: string,
   serviceName?: string,
-  environment = "production"
+  environment = "production",
+  staleThresholdDays = 14
 ): Promise<UnusedFieldsReport> {
   const env = normalizeEnvironment(environment);
   const params: unknown[] = [userId, env];
@@ -733,7 +734,7 @@ export async function getUnusedFieldsReport(
     lastReportedAt: row.last_reported_at,
   }));
 
-  return analyzeUnusedFields(latestContracts, consumers);
+  return analyzeUnusedFields(latestContracts, consumers, { staleThresholdDays });
 }
 
 export async function getConsumersMatrix(

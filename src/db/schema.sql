@@ -17,6 +17,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS github_username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_avatar_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_webhook_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS consumer_ttl_days INTEGER DEFAULT 30;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS stale_telemetry_days INTEGER DEFAULT 14;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);

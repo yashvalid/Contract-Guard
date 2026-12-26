@@ -70,6 +70,29 @@ export interface ServiceOwnership {
   repoUrl?: string | null;
 }
 
+export interface StaleConsumerWarning {
+  consumerService: string;
+  producerService: string;
+  endpoint: string;
+  lastReportedAt: string;
+  daysSinceLastReport: number;
+  thresholdDays: number;
+}
+
+export type DriftKind =
+  | "undeclared_field"
+  | "type_mismatch"
+  | "unexpected_null"
+  | "missing_required";
+
+export interface RuntimeDriftEvent {
+  kind: DriftKind;
+  path: string;
+  expected?: string;
+  actual?: string;
+  occurrences?: number;
+}
+
 export interface DiffResult {
   checkId?: string;
   service: string;
@@ -80,6 +103,7 @@ export interface DiffResult {
   verdict: "pass" | "fail";
   affectedConsumerDetails?: ServiceOwnership[];
   migrationSteps?: string[];
+  staleConsumers?: StaleConsumerWarning[];
 }
 
 export interface User {
@@ -94,6 +118,7 @@ export interface User {
   githubAvatarUrl?: string | null;
   alertWebhookUrl?: string;
   consumerTtlDays?: number;
+  staleTelemetryDays?: number;
   createdAt: string | Date;
 }
 
