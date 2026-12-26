@@ -16,17 +16,22 @@ import {
   getServiceGraph,
   getConsumersMatrix,
   getUnusedFieldsReport,
+  getDeprecationsReport,
   recordRuntimeDrifts,
   listRuntimeDrifts,
   deleteRuntimeDrift,
 } from "../registry/service.js";
+import { findApproachingSunsets } from "../diff/deprecations.js";
 import { buildExpandContractSteps, diffContracts, endpointsMatch } from "../diff/engine.js";
 import { detectStaleConsumers } from "../diff/unused.js";
 import { extractFromHar } from "../extract/har.js";
 import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
-import { enqueueNotificationJob } from "../workers/notificationWorker.js";
+import {
+  enqueueNotificationJob,
+  enqueueSunsetReminderJob,
+} from "../workers/notificationWorker.js";
 import type { ContractSchema, SchemaField, ServiceOwnership } from "../types.js";
 
 export const contractRouter = Router();
@@ -42,6 +47,9 @@ const schemaFieldZod: z.ZodType<SchemaField> = z.lazy(() =>
     unionTypes: z.array(fieldTypeEnum).min(2).optional(),
     enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
     format: z.string().min(1).optional(),
+    deprecated: z.boolean().optional(),
+    sunsetDate: z.string().min(1).optional(),
+    replacementField: z.string().min(1).optional(),
     children: z.array(schemaFieldZod).optional(),
     items: schemaFieldZod.optional(),
   })
@@ -892,6 +900,69 @@ contractRouter.delete("/drift/:id", async (req, res) => {
       return;
     }
     res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// GET /deprecations & GET /insights/deprecations
+contractRouter.get(["/deprecations", "/insights/deprecations"], async (req, res) => {
+  try {
+    const service =
+      typeof req.query.service === "string" && req.query.service.trim()
+        ? req.query.service.trim()
+        : undefined;
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
+    const report = await getDeprecationsReport(req.user!.id, service, environment);
+    res.status(200).json(report);
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// POST /deprecations/remind (send sunset reminders for approaching/overdue deprecated fields)
+contractRouter.post("/deprecations/remind", async (req, res) => {
+  try {
+    const { windowDays, service, environment } = (req.body || {}) as {
+      windowDays?: number;
+      service?: string;
+      environment?: string;
+    };
+    const days = typeof windowDays === "number" && windowDays >= 0 ? windowDays : 14;
+    const report = await getDeprecationsReport(req.user!.id, service, environment);
+    const approaching = findApproachingSunsets(report, days);
+
+    if (approaching.length > 0) {
+      const services = await listServices(req.user!.id);
+      const serviceMap = new Map(services.map((s) => [s.name, s]));
+
+      for (const field of approaching) {
+        const consumerTargets = field.remainingConsumers.map((name) => {
+          const svc = serviceMap.get(name);
+          return {
+            service: name,
+            ownerTeam: svc?.owner_team ?? null,
+            contactEmail: svc?.contact_email ?? null,
+            slackWebhookUrl: svc?.slack_webhook_url ?? null,
+            slackChannel: svc?.slack_channel ?? null,
+          };
+        });
+        await enqueueSunsetReminderJob({
+          field,
+          consumerTargets,
+          webhookUrl: req.user!.alertWebhookUrl || undefined,
+        });
+      }
+    }
+
+    res.status(200).json({
+      notifiedFields: approaching.length,
+      windowDays: days,
+      reminders: approaching,
+    });
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }

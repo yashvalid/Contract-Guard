@@ -17,8 +17,40 @@ export interface SchemaField {
   nullable?: boolean;
   enum?: Array<string | number | boolean>;
   format?: string;
+  deprecated?: boolean;
+  sunsetDate?: string;
+  replacementField?: string;
   children?: SchemaField[];
   items?: SchemaField;
+}
+
+export interface DeprecatedFieldEntry {
+  service: string;
+  endpoint: string;
+  interactionType: InteractionType;
+  version: string;
+  path: string;
+  type: FieldType;
+  sunsetDate: string | null;
+  daysUntilSunset: number | null;
+  replacementField: string | null;
+  totalEndpointConsumers: number;
+  remainingConsumers: string[];
+  migratedConsumers: string[];
+  activeConsumerCount: number;
+  migratedCount: number;
+  status: "ready_to_remove" | "in_migration" | "overdue";
+  readyToRemove: boolean;
+}
+
+export interface DeprecationsReport {
+  summary: {
+    totalDeprecated: number;
+    readyToRemoveCount: number;
+    inMigrationCount: number;
+    overdueCount: number;
+  };
+  fields: DeprecatedFieldEntry[];
 }
 
 export interface StaleConsumerWarning {

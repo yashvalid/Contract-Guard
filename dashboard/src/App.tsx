@@ -2690,6 +2690,24 @@ npm run ci:check`}
                                     enum({field.enum.length})
                                   </span>
                                 )}
+                                {field.deprecated && (
+                                  <span
+                                    title={[
+                                      field.replacementField
+                                        ? `Use ${field.replacementField}`
+                                        : null,
+                                      field.sunsetDate ? `Sunset: ${field.sunsetDate}` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                    className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                  >
+                                    Deprecated
+                                    {field.replacementField
+                                      ? ` → ${field.replacementField}`
+                                      : ""}
+                                  </span>
+                                )}
                               </div>
                               {readers.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
@@ -2760,6 +2778,24 @@ npm run ci:check`}
                                       {field.enum && field.enum.length > 0 && (
                                         <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
                                           enum({field.enum.length})
+                                        </span>
+                                      )}
+                                      {field.deprecated && (
+                                        <span
+                                          title={[
+                                            field.replacementField
+                                              ? `Use ${field.replacementField}`
+                                              : null,
+                                            field.sunsetDate ? `Sunset: ${field.sunsetDate}` : null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")}
+                                          className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                        >
+                                          Deprecated
+                                          {field.replacementField
+                                            ? ` → ${field.replacementField}`
+                                            : ""}
                                         </span>
                                       )}
                                     </div>

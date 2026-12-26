@@ -13,6 +13,11 @@ export interface JsonSchemaNode {
   $ref?: string;
   type?: string | string[];
   nullable?: boolean;
+  deprecated?: boolean;
+  sunsetDate?: string;
+  "x-sunset"?: string;
+  replacementField?: string;
+  "x-replacement"?: string;
   enum?: unknown[];
   format?: string;
   properties?: Record<string, JsonSchemaNode>;
@@ -162,6 +167,15 @@ function convertProperty(
   if (enumValues && enumValues.length > 0) field.enum = enumValues;
   if (typeof resolvedSchema.format === "string" && resolvedSchema.format.trim()) {
     field.format = resolvedSchema.format.trim();
+  }
+  if (resolvedSchema.deprecated) field.deprecated = true;
+  const rawSunset = resolvedSchema.sunsetDate || resolvedSchema["x-sunset"];
+  if (typeof rawSunset === "string" && rawSunset.trim()) {
+    field.sunsetDate = rawSunset.trim();
+  }
+  const rawReplacement = resolvedSchema.replacementField || resolvedSchema["x-replacement"];
+  if (typeof rawReplacement === "string" && rawReplacement.trim()) {
+    field.replacementField = rawReplacement.trim();
   }
 
   if (type === "object" && resolvedSchema.properties) {
@@ -316,7 +330,10 @@ export function toTypeScript(
   const typeName = `${toPascalCase(schema.service || "Service")}${toPascalCase(schema.endpoint || "Contract")}`;
   const lines = (schema.fields || []).map((field) => {
     const opt = field.required ? "" : "?";
-    return `  ${field.name}${opt}: ${fieldToTsType(field, "  ")};`;
+    const depComment = field.deprecated
+      ? `  /** @deprecated${field.replacementField ? ` Use '${field.replacementField}' instead.` : ""}${field.sunsetDate ? ` Sunset: ${field.sunsetDate}.` : ""} */\n`
+      : "";
+    return `${depComment}  ${field.name}${opt}: ${fieldToTsType(field, "  ")};`;
   });
 
   return [

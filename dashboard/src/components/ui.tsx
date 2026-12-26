@@ -370,42 +370,73 @@ export function SchemaFieldsEditor({
       ) : mode === "builder" ? (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {fields.map((field, idx) => (
-            <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-              <input
-                type="text"
-                placeholder="Field name (e.g. id)"
-                value={field.name}
-                onChange={(e) => updateRow(idx, "name", e.target.value)}
-                className="cg-input w-full min-w-0 font-mono text-xs sm:w-auto sm:flex-[2]"
-              />
-              <select
-                value={field.type}
-                onChange={(e) => updateRow(idx, "type", e.target.value as FieldType)}
-                className="cg-input flex-1 font-mono text-xs sm:w-28 sm:flex-none sm:shrink-0"
-              >
-                <option value="string">string</option>
-                <option value="number">number</option>
-                <option value="boolean">boolean</option>
-                <option value="object">object</option>
-                <option value="array">array</option>
-              </select>
-              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-slate-600">
+            <div key={idx} className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                 <input
-                  type="checkbox"
-                  checked={field.required}
-                  onChange={(e) => updateRow(idx, "required", e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600"
+                  type="text"
+                  placeholder="Field name (e.g. id)"
+                  value={field.name}
+                  onChange={(e) => updateRow(idx, "name", e.target.value)}
+                  className="cg-input w-full min-w-0 font-mono text-xs sm:w-auto sm:flex-[2]"
                 />
-                Req
-              </label>
-              <button
-                type="button"
-                onClick={() => removeRow(idx)}
-                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                aria-label="Remove field"
-              >
-                <X size={14} />
-              </button>
+                <select
+                  value={field.type}
+                  onChange={(e) => updateRow(idx, "type", e.target.value as FieldType)}
+                  className="cg-input flex-1 font-mono text-xs sm:w-28 sm:flex-none sm:shrink-0"
+                >
+                  <option value="string">string</option>
+                  <option value="number">number</option>
+                  <option value="boolean">boolean</option>
+                  <option value="object">object</option>
+                  <option value="array">array</option>
+                </select>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={field.required}
+                    onChange={(e) => updateRow(idx, "required", e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600"
+                  />
+                  Req
+                </label>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-amber-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(field.deprecated)}
+                    onChange={(e) => updateRow(idx, "deprecated", e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-amber-600"
+                  />
+                  Dep
+                </label>
+                <button
+                  type="button"
+                  onClick={() => removeRow(idx)}
+                  className="rounded-md p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                  aria-label="Remove field"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {field.deprecated && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:pl-2">
+                  <input
+                    type="date"
+                    aria-label="Sunset date"
+                    value={field.sunsetDate || ""}
+                    onChange={(e) => updateRow(idx, "sunsetDate", e.target.value || undefined)}
+                    className="cg-input py-1 font-mono text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Replacement field (e.g. postalCode)"
+                    value={field.replacementField || ""}
+                    onChange={(e) =>
+                      updateRow(idx, "replacementField", e.target.value || undefined)
+                    }
+                    className="cg-input py-1 font-mono text-xs"
+                  />
+                </div>
+              )}
             </div>
           ))}
           <button

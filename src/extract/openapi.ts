@@ -16,6 +16,11 @@ interface OpenApiSchemaNode {
   $ref?: string;
   type?: string | string[];
   nullable?: boolean;
+  deprecated?: boolean;
+  sunsetDate?: string;
+  "x-sunset"?: string;
+  replacementField?: string;
+  "x-replacement"?: string;
   enum?: unknown[];
   format?: string;
   properties?: Record<string, OpenApiSchemaNode>;
@@ -201,6 +206,8 @@ function convertSchemaNode(
     (v): v is string | number | boolean =>
       typeof v === "string" || typeof v === "number" || typeof v === "boolean"
   );
+  const rawSunset = node.sunsetDate || node["x-sunset"];
+  const rawReplacement = node.replacementField || node["x-replacement"];
   const field: SchemaField = {
     name,
     type,
@@ -210,6 +217,11 @@ function convertSchemaNode(
     ...(enumValues && enumValues.length > 0 ? { enum: enumValues } : {}),
     ...(typeof node.format === "string" && node.format.trim()
       ? { format: node.format.trim() }
+      : {}),
+    ...(node.deprecated ? { deprecated: true } : {}),
+    ...(typeof rawSunset === "string" && rawSunset.trim() ? { sunsetDate: rawSunset.trim() } : {}),
+    ...(typeof rawReplacement === "string" && rawReplacement.trim()
+      ? { replacementField: rawReplacement.trim() }
       : {}),
   };
 
