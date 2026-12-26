@@ -16,6 +16,9 @@ import {
   getServiceGraph,
   getConsumersMatrix,
   getUnusedFieldsReport,
+  recordRuntimeDrifts,
+  listRuntimeDrifts,
+  deleteRuntimeDrift,
 } from "../registry/service.js";
 import { buildExpandContractSteps, diffContracts, endpointsMatch } from "../diff/engine.js";
 import { detectStaleConsumers } from "../diff/unused.js";
@@ -819,5 +822,77 @@ contractRouter.post("/ingest/har", async (req, res) => {
     });
   } catch (err) {
     res.status(400).json({ error: errorMessage(err) });
+  }
+});
+
+const driftReportSchema = z.object({
+  consumerService: z.string().min(1),
+  producerService: z.string().min(1),
+  endpoint: z.string().min(1),
+  interactionType: z.enum(["http_response", "http_request", "event"]).optional(),
+  environment: z.string().min(1).max(40).optional(),
+  contractVersion: z.string().min(1).optional(),
+  drifts: z
+    .array(
+      z.object({
+        kind: z.enum([
+          "undeclared_field",
+          "type_mismatch",
+          "unexpected_null",
+          "missing_required",
+        ]),
+        path: z.string().min(1),
+        expected: z.string().optional(),
+        actual: z.string().optional(),
+        occurrences: z.number().int().min(1).optional(),
+      })
+    )
+    .min(1),
+});
+
+// POST /drift (ingest runtime schema drift events from consumer SDKs)
+contractRouter.post("/drift", async (req, res) => {
+  try {
+    const parse = driftReportSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: "Invalid drift payload", details: parse.error.format() });
+      return;
+    }
+    const recorded = await recordRuntimeDrifts(req.user!.id, parse.data);
+    res.status(201).json({ recorded });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// GET /drift (list recorded production runtime schema drift events)
+contractRouter.get("/drift", async (req, res) => {
+  try {
+    const producer =
+      typeof req.query.producer === "string" && req.query.producer.trim()
+        ? req.query.producer.trim()
+        : undefined;
+    const environment =
+      typeof req.query.environment === "string" && req.query.environment.trim()
+        ? req.query.environment.trim()
+        : undefined;
+    const rows = await listRuntimeDrifts(req.user!.id, { producer, environment });
+    res.status(200).json(rows);
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// DELETE /drift/:id (dismiss / resolve a runtime drift record)
+contractRouter.delete("/drift/:id", async (req, res) => {
+  try {
+    const deleted = await deleteRuntimeDrift(req.user!.id, req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: "Drift record not found" });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
   }
 });

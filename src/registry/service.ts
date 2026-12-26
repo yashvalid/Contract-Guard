@@ -7,7 +7,9 @@ import type {
   ConsumerUsage,
   ContractSchema,
   DiffResult,
+  DriftKind,
   InteractionType,
+  RuntimeDriftEvent,
   SchemaField,
 } from "../types.js";
 
@@ -761,4 +763,133 @@ export async function getConsumersMatrix(
     }
   }
   return matrix;
+}
+
+export interface RuntimeDriftRecord {
+  id: string;
+  consumerService: string;
+  producerService: string;
+  endpoint: string;
+  interactionType: InteractionType;
+  environment: string;
+  contractVersion: string | null;
+  kind: DriftKind;
+  path: string;
+  expected: string | null;
+  actual: string | null;
+  occurrences: number;
+  firstSeenAt: Date | string;
+  lastSeenAt: Date | string;
+}
+
+export async function recordRuntimeDrifts(
+  userId: string,
+  input: {
+    consumerService: string;
+    producerService: string;
+    endpoint: string;
+    interactionType?: InteractionType;
+    environment?: string;
+    contractVersion?: string;
+    drifts: RuntimeDriftEvent[];
+  }
+): Promise<number> {
+  const env = normalizeEnvironment(input.environment);
+  const interactionType: InteractionType = input.interactionType || "http_response";
+  let recorded = 0;
+
+  for (const drift of input.drifts) {
+    const count = Math.max(1, drift.occurrences || 1);
+    await pool.query(
+      `INSERT INTO runtime_drifts
+         (user_id, consumer_service, producer_service, endpoint, interaction_type, environment, contract_version, kind, path, expected, actual, occurrences, first_seen_at, last_seen_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), now())
+       ON CONFLICT (user_id, consumer_service, producer_service, endpoint, interaction_type, environment, kind, path)
+       DO UPDATE SET
+         occurrences = runtime_drifts.occurrences + EXCLUDED.occurrences,
+         contract_version = COALESCE(EXCLUDED.contract_version, runtime_drifts.contract_version),
+         expected = COALESCE(EXCLUDED.expected, runtime_drifts.expected),
+         actual = COALESCE(EXCLUDED.actual, runtime_drifts.actual),
+         last_seen_at = now()`,
+      [
+        userId,
+        input.consumerService,
+        input.producerService,
+        input.endpoint,
+        interactionType,
+        env,
+        input.contractVersion || null,
+        drift.kind,
+        drift.path,
+        drift.expected || null,
+        drift.actual || null,
+        count,
+      ]
+    );
+    recorded += 1;
+  }
+
+  return recorded;
+}
+
+export async function listRuntimeDrifts(
+  userId: string,
+  filters: { producer?: string; environment?: string } = {}
+): Promise<RuntimeDriftRecord[]> {
+  const params: unknown[] = [userId];
+  let query = `SELECT id, consumer_service, producer_service, endpoint, interaction_type, environment,
+                      contract_version, kind, path, expected, actual, occurrences, first_seen_at, last_seen_at
+               FROM runtime_drifts
+               WHERE user_id = $1`;
+  if (filters.producer) {
+    params.push(filters.producer);
+    query += ` AND producer_service = $${params.length}`;
+  }
+  if (filters.environment) {
+    params.push(normalizeEnvironment(filters.environment));
+    query += ` AND environment = $${params.length}`;
+  }
+  query += ` ORDER BY last_seen_at DESC LIMIT 100`;
+
+  const res = await pool.query<{
+    id: string;
+    consumer_service: string;
+    producer_service: string;
+    endpoint: string;
+    interaction_type: InteractionType;
+    environment: string;
+    contract_version: string | null;
+    kind: DriftKind;
+    path: string;
+    expected: string | null;
+    actual: string | null;
+    occurrences: number;
+    first_seen_at: Date | string;
+    last_seen_at: Date | string;
+  }>(query, params);
+
+  return res.rows.map((row) => ({
+    id: row.id,
+    consumerService: row.consumer_service,
+    producerService: row.producer_service,
+    endpoint: row.endpoint,
+    interactionType: row.interaction_type,
+    environment: row.environment,
+    contractVersion: row.contract_version,
+    kind: row.kind,
+    path: row.path,
+    expected: row.expected,
+    actual: row.actual,
+    occurrences: Number(row.occurrences) || 1,
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
+  }));
+}
+
+export async function deleteRuntimeDrift(userId: string, driftId: string): Promise<boolean> {
+  const res = await pool.query<{ id: string }>(
+    `DELETE FROM runtime_drifts WHERE id = $1 AND user_id = $2 RETURNING id`,
+    [driftId, userId]
+  );
+  return res.rows.length > 0;
 }
