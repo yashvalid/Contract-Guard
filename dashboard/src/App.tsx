@@ -2410,6 +2410,24 @@ npm run ci:check`}
                                           enum({field.enum.length})
                                         </span>
                                       )}
+                                      {field.deprecated && (
+                                        <span
+                                          title={[
+                                            field.replacementField
+                                              ? `Use ${field.replacementField}`
+                                              : null,
+                                            field.sunsetDate ? `Sunset: ${field.sunsetDate}` : null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")}
+                                          className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                        >
+                                          Deprecated
+                                          {field.replacementField
+                                            ? ` → ${field.replacementField}`
+                                            : ""}
+                                        </span>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="px-4 py-2.5">

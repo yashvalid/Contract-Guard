@@ -12,8 +12,12 @@ import {
   Sparkles,
   Share2,
   AlertTriangle,
+  Bell,
+  Clock,
+  ArrowRight,
 } from "lucide-react";
 import type {
+  DeprecationsReport,
   RuntimeDriftItem,
   ServiceItem,
   StaleConsumerWarning,
@@ -112,6 +116,8 @@ export default function InsightsTab({
 }: InsightsTabProps) {
   const [report, setReport] = useState<UnusedFieldsReport | null>(null);
   const [drifts, setDrifts] = useState<RuntimeDriftItem[]>([]);
+  const [deprecations, setDeprecations] = useState<DeprecationsReport | null>(null);
+  const [sendingReminders, setSendingReminders] = useState(false);
   const [loading, setLoading] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -149,15 +155,19 @@ export default function InsightsTab({
       if (environment) driftParams.set("environment", environment);
       const driftQs = driftParams.toString() ? `?${driftParams.toString()}` : "";
 
-      const [insightsRes, driftRes] = await Promise.all([
+      const [insightsRes, driftRes, depRes] = await Promise.all([
         apiFetch(`/api/insights/unused-fields${qs}`),
         apiFetch(`/api/drift${driftQs}`),
+        apiFetch(`/api/deprecations${qs}`),
       ]);
       if (!insightsRes.ok) throw new Error("Failed to load unused field insights");
       setReport((await insightsRes.json()) as UnusedFieldsReport);
       if (driftRes.ok) {
         const driftData = await driftRes.json();
         setDrifts(Array.isArray(driftData) ? driftData : []);
+      }
+      if (depRes.ok) {
+        setDeprecations((await depRes.json()) as DeprecationsReport);
       }
     } catch (err) {
       showToast(errorMessage(err), "danger");
@@ -175,6 +185,33 @@ export default function InsightsTab({
       }
     } catch (err) {
       showToast(errorMessage(err), "danger");
+    }
+  }
+
+  async function handleSendSunsetReminders() {
+    setSendingReminders(true);
+    try {
+      const res = await apiFetch("/api/deprecations/remind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          windowDays: 14,
+          ...(serviceFilter ? { service: serviceFilter } : {}),
+          environment,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to send sunset reminders");
+      showToast(
+        data.notifiedFields > 0
+          ? `Sent sunset reminders for ${data.notifiedFields} field(s).`
+          : "No deprecated fields approaching sunset with active consumers.",
+        data.notifiedFields > 0 ? "success" : "info"
+      );
+    } catch (err) {
+      showToast(errorMessage(err), "danger");
+    } finally {
+      setSendingReminders(false);
     }
   }
 
@@ -427,6 +464,143 @@ export default function InsightsTab({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Deprecation & Consumer Migration Tracker */}
+      {deprecations && deprecations.fields.length > 0 && (
+        <div className="cg-card mb-6 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Clock size={14} className="text-amber-600" />
+              <span className="text-xs font-semibold text-slate-900">
+                Deprecation & Migration Tracker ({deprecations.summary.totalDeprecated})
+              </span>
+              {deprecations.summary.readyToRemoveCount > 0 && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                  {deprecations.summary.readyToRemoveCount} ready to remove
+                </span>
+              )}
+              {deprecations.summary.overdueCount > 0 && (
+                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 ring-1 ring-rose-200">
+                  {deprecations.summary.overdueCount} overdue
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={sendingReminders}
+              onClick={handleSendSunsetReminders}
+              className="cg-btn-secondary px-2.5 py-1 text-xs"
+            >
+              <Bell size={12} />
+              {sendingReminders ? "Sending..." : "Send Sunset Reminders"}
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {deprecations.fields.map((dep) => {
+              const progressPct =
+                dep.totalEndpointConsumers > 0
+                  ? Math.round((dep.migratedCount / dep.totalEndpointConsumers) * 100)
+                  : 100;
+              const statusLabel =
+                dep.status === "ready_to_remove"
+                  ? "Ready to remove"
+                  : dep.status === "overdue"
+                    ? "Overdue"
+                    : "In migration";
+              const statusStyle =
+                dep.status === "ready_to_remove"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : dep.status === "overdue"
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : "border-amber-200 bg-amber-50 text-amber-800";
+
+              return (
+                <div
+                  key={`${dep.service}:${dep.endpoint}:${dep.path}`}
+                  className="flex flex-col gap-2.5 px-5 py-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusStyle}`}
+                      >
+                        {statusLabel}
+                      </span>
+                      <code className="font-semibold text-slate-900">{dep.path}</code>
+                      {dep.replacementField && (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-indigo-700">
+                          <ArrowRight size={11} />
+                          {dep.replacementField}
+                        </span>
+                      )}
+                      <span className="text-slate-400">·</span>
+                      <span className="font-mono text-slate-600">
+                        {dep.service} ({dep.endpoint})
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      {dep.readyToRemove ? (
+                        <span className="font-medium text-emerald-700">
+                          0 active consumers — ready to remove
+                        </span>
+                      ) : (
+                        <span>
+                          {dep.migratedCount}/{dep.totalEndpointConsumers} consumers migrated —
+                          waiting on{" "}
+                          {dep.remainingConsumers.map((c, idx) => (
+                            <React.Fragment key={c}>
+                              {idx > 0 ? ", " : ""}
+                              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">
+                                {c}
+                              </code>
+                            </React.Fragment>
+                          ))}
+                        </span>
+                      )}
+                      {dep.sunsetDate && (
+                        <>
+                          <span>·</span>
+                          <span
+                            className={
+                              dep.status === "overdue" ? "font-medium text-rose-600" : ""
+                            }
+                          >
+                            Sunset {dep.sunsetDate}
+                            {dep.daysUntilSunset !== null
+                              ? dep.daysUntilSunset < 0
+                                ? ` (${Math.abs(dep.daysUntilSunset)}d overdue)`
+                                : dep.daysUntilSunset === 0
+                                  ? " (today)"
+                                  : ` (${dep.daysUntilSunset}d left)`
+                              : ""}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex w-full shrink-0 items-center gap-2 sm:w-36">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full ${
+                          dep.readyToRemove ? "bg-emerald-500" : "bg-indigo-500"
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <span className="w-8 text-right font-mono text-[11px] font-medium text-slate-600">
+                      {progressPct}%
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
