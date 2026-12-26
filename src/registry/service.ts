@@ -1,4 +1,5 @@
 import { pool } from "../db/index.js";
+import { analyzeDeprecatedFields } from "../diff/deprecations.js";
 import { endpointsMatch } from "../diff/engine.js";
 import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
 import { matchEndpointPath } from "../mock/generator.js";
@@ -6,6 +7,7 @@ import { normalizeEnvironment, pickLatestContractRow } from "./semver.js";
 import type {
   ConsumerUsage,
   ContractSchema,
+  DeprecationsReport,
   DiffResult,
   DriftKind,
   InteractionType,
@@ -737,6 +739,85 @@ export async function getUnusedFieldsReport(
   }));
 
   return analyzeUnusedFields(latestContracts, consumers, { staleThresholdDays });
+}
+
+export async function getDeprecationsReport(
+  userId: string,
+  serviceName?: string,
+  environment = "production"
+): Promise<DeprecationsReport> {
+  const env = normalizeEnvironment(environment);
+  const params: unknown[] = [userId, env];
+  let whereClause = "WHERE s.user_id = $1 AND c.environment = $2";
+  if (serviceName) {
+    params.push(serviceName);
+    whereClause += ` AND s.name = $${params.length}`;
+  }
+
+  const allRes = await pool.query<
+    Omit<ContractRecord, "schema"> & { schema: ContractSchema | string }
+  >(
+    `SELECT c.*, s.name as service_name
+     FROM contracts c
+     JOIN services s ON c.service_id = s.id
+     ${whereClause}`,
+    params
+  );
+
+  const grouped = new Map<
+    string,
+    (Omit<ContractRecord, "schema"> & { schema: ContractSchema | string })[]
+  >();
+  for (const row of allRes.rows) {
+    const key = `${row.service_id}:${row.endpoint}:${row.interaction_type}`;
+    const list = grouped.get(key) || [];
+    list.push(row);
+    grouped.set(key, list);
+  }
+
+  const latestContracts = Array.from(grouped.values())
+    .map((group) => pickLatestContractRow(group)!)
+    .map((row) => ({
+      ...row,
+      schema:
+        typeof row.schema === "string"
+          ? (JSON.parse(row.schema) as ContractSchema)
+          : row.schema,
+    }));
+
+  const usageParams: unknown[] = [userId, env];
+  let usageWhere = "WHERE p.user_id = $1 AND u.environment = $2";
+  if (serviceName) {
+    usageParams.push(serviceName);
+    usageWhere += ` AND p.name = $${usageParams.length}`;
+  }
+
+  const usageRes = await pool.query<{
+    consumer_service: string;
+    producer_service: string;
+    endpoint: string;
+    interaction_type: InteractionType;
+    fields_used: string[] | null;
+    last_reported_at: Date | string;
+  }>(
+    `SELECT c.name as consumer_service, p.name as producer_service, u.endpoint, u.interaction_type, u.fields_used, u.last_reported_at
+     FROM consumer_usage u
+     JOIN services c ON u.consumer_service_id = c.id
+     JOIN services p ON u.producer_service_id = p.id
+     ${usageWhere}`,
+    usageParams
+  );
+
+  const consumers: ConsumerUsage[] = usageRes.rows.map((row) => ({
+    consumerService: row.consumer_service,
+    producerService: row.producer_service,
+    endpoint: row.endpoint,
+    interactionType: row.interaction_type,
+    fieldsUsed: row.fields_used || [],
+    lastReportedAt: row.last_reported_at,
+  }));
+
+  return analyzeDeprecatedFields(latestContracts, consumers);
 }
 
 export async function getConsumersMatrix(
