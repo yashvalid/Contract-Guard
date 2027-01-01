@@ -1,7 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import dotenv from "dotenv";
-import type { DiffChange, DiffResult } from "../types.js";
+import type { DeprecatedFieldEntry, DiffChange, DiffResult } from "../types.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
 
 dotenv.config();
@@ -27,6 +27,15 @@ export interface NotificationJobData {
   webhookUrl?: string;
 }
 
+export interface SunsetReminderJobData {
+  field: DeprecatedFieldEntry;
+  consumerTargets?: ConsumerAlertTarget[];
+  webhookUrl?: string;
+  dashboardUrl?: string;
+}
+
+export type WorkerJobPayload = NotificationJobData | SunsetReminderJobData;
+
 export interface NotificationRoute {
   webhookUrl?: string;
   consumers: ConsumerAlertTarget[];
@@ -36,7 +45,7 @@ export interface NotificationRoute {
 const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
 
 let redisConnection: Redis | null = null;
-let notificationQueue: Queue<NotificationJobData> | null = null;
+let notificationQueue: Queue<WorkerJobPayload> | null = null;
 
 function getRedisConnection(): Redis {
   if (!redisConnection) {
@@ -51,10 +60,10 @@ function getRedisConnection(): Redis {
   return redisConnection;
 }
 
-export function getNotificationQueue(): Queue<NotificationJobData> {
+export function getNotificationQueue(): Queue<WorkerJobPayload> {
   if (!notificationQueue) {
     const connection = getRedisConnection();
-    notificationQueue = new Queue<NotificationJobData>(QUEUE_NAME, {
+    notificationQueue = new Queue<WorkerJobPayload>(QUEUE_NAME, {
       connection,
       defaultJobOptions: {
         attempts: 3,
@@ -303,16 +312,172 @@ export async function processNotification(data: NotificationJobData): Promise<vo
   }
 }
 
+export function buildSunsetReminderPayload(
+  data: SunsetReminderJobData,
+  route: NotificationRoute
+): Record<string, unknown> {
+  const { field } = data;
+  const consumerSummary =
+    route.consumers.map(formatConsumerTarget).join(", ") ||
+    field.remainingConsumers.join(", ") ||
+    "None";
+  const timing =
+    field.daysUntilSunset === null
+      ? "Scheduled for removal"
+      : field.daysUntilSunset < 0
+        ? `Overdue by ${Math.abs(field.daysUntilSunset)}d (sunset: ${field.sunsetDate})`
+        : field.daysUntilSunset === 0
+          ? `Sunsetting today (${field.sunsetDate})`
+          : `Sunset in ${field.daysUntilSunset}d (${field.sunsetDate})`;
+  const replacementText = field.replacementField
+    ? `Migrate to \`${field.replacementField}\``
+    : "Stop reading this field before sunset";
+  const baseDashboardUrl = (
+    data.dashboardUrl ||
+    process.env.DASHBOARD_URL ||
+    process.env.FRONTEND_URL ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .replace(/\/+$/, "");
+  const insightsLink = baseDashboardUrl ? `${baseDashboardUrl}/insights` : "";
+
+  const isDiscord = Boolean(
+    route.webhookUrl && /discord(app)?\.com\/api\/webhooks/i.test(route.webhookUrl)
+  );
+
+  if (isDiscord) {
+    const lines = [
+      `**Deprecation Sunset Reminder: \`${field.service}\` (\`${field.path}\`)**`,
+      `• **Endpoint:** \`${field.endpoint}\` (v${field.version})`,
+      `• **Schedule:** ${timing}`,
+      `• **Action:** ${replacementText}`,
+      `• **Remaining Consumers:** ${consumerSummary}`,
+      ...(insightsLink ? [`• **Migration Tracker:** ${insightsLink}`] : []),
+    ];
+    return { content: lines.join("\n") };
+  }
+
+  const channels = Array.from(
+    new Set(route.consumers.map((c) => c.slackChannel?.trim()).filter(Boolean))
+  );
+  const blocks: Record<string, unknown>[] = [
+    {
+      type: "header",
+      text: {
+        type: "plain_text",
+        text: `Sunset Reminder: ${field.service} · ${field.path}`,
+        emoji: true,
+      },
+    },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: `*Endpoint:* \`${field.endpoint}\`` },
+        { type: "mrkdwn", text: `*Sunset:* ${timing}` },
+        { type: "mrkdwn", text: `*Migration Action:* ${replacementText}` },
+        { type: "mrkdwn", text: `*Remaining Consumers:* ${consumerSummary}` },
+      ],
+    },
+  ];
+  if (insightsLink) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `<${insightsLink}|View deprecation tracker in ContractGuard>` },
+    });
+  }
+
+  return {
+    ...(channels.length === 1 ? { channel: channels[0] } : {}),
+    text: `DEPRECATION SUNSET REMINDER for ${field.service}.${field.path} (${timing})`,
+    blocks,
+  };
+}
+
+export async function processSunsetReminder(data: SunsetReminderJobData): Promise<void> {
+  const routeInput: NotificationJobData = {
+    diffResult: {
+      service: data.field.service,
+      endpoint: data.field.endpoint,
+      fromVersion: data.field.version,
+      toVersion: data.field.version,
+      changes: [],
+      verdict: "pass",
+    },
+    affectedConsumers: data.field.remainingConsumers,
+    consumerTargets: data.consumerTargets,
+    webhookUrl: data.webhookUrl,
+  };
+  const routes = resolveNotificationRoutes(routeInput);
+  const deliveries = await Promise.allSettled(
+    routes.map(async (route) => {
+      const payload = buildSunsetReminderPayload(data, route);
+      if (route.webhookUrl) {
+        const safeUrl = await assertSafeWebhookUrl(route.webhookUrl, {
+          resolveDns: process.env.NODE_ENV !== "test",
+        });
+        const response = await fetch(safeUrl.toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          throw new Error(`Webhook responded with HTTP ${response.status}`);
+        }
+        console.log(
+          `Sunset reminder sent for ${data.field.service}.${data.field.path} (${route.consumers.map((c) => c.service).join(", ") || "workspace"})`
+        );
+      } else {
+        console.log(
+          `[SUNSET REMINDER STUB] ${data.field.service}.${data.field.path} -> [${route.consumers.map(formatConsumerTarget).join(", ") || data.field.remainingConsumers.join(", ")}]`
+        );
+      }
+    })
+  );
+
+  const failures = deliveries.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected"
+  );
+  if (failures.length > 0) {
+    const messages = failures.map((f) =>
+      f.reason instanceof Error ? f.reason.message : String(f.reason)
+    );
+    throw new Error(`Failed to send ${failures.length} sunset reminder(s): ${messages.join("; ")}`);
+  }
+}
+
+export async function enqueueSunsetReminderJob(data: SunsetReminderJobData): Promise<void> {
+  try {
+    const queue = getNotificationQueue();
+    await Promise.race([
+      queue.add("sunset-reminder", data),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Redis enqueue timed out after 2000ms")), 2000)
+      ),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn("Failed to enqueue sunset reminder (Redis may be offline):", message);
+    await processSunsetReminder(data);
+  }
+}
+
 const isMain =
   Boolean(process.argv[1]) && /notificationWorker\.(ts|js)$/.test(process.argv[1]);
 if (isMain) {
   console.log("Starting BullMQ Notification Worker...");
   const connection = getRedisConnection();
-  const worker = new Worker<NotificationJobData>(
+  const worker = new Worker<WorkerJobPayload>(
     QUEUE_NAME,
     async (job) => {
-      console.log(`Processing notification job #${job.id}...`);
-      await processNotification(job.data);
+      console.log(`Processing notification job #${job.id} (${job.name})...`);
+      if (job.name === "sunset-reminder") {
+        await processSunsetReminder(job.data as SunsetReminderJobData);
+      } else {
+        await processNotification(job.data as NotificationJobData);
+      }
     },
     { connection }
   );

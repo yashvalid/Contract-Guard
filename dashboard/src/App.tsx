@@ -1146,6 +1146,203 @@ export default function App() {
     return `/mock/${encodeURIComponent(selectedService)}${normalizedPath}?version=${encodeURIComponent(selectedContract.version)}`;
   }, [selectedContract, selectedService]);
 
+  const renderCheckDiff = (chk: CheckItem) => {
+    const isFail = chk.verdict === "fail";
+    const changes = chk.diff_result?.changes;
+    if (!changes) return null;
+    return (
+      <>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
+            Changes
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isFail && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const breaking = changes.filter((c) => c.severity === "breaking");
+                  const details = chk.diff_result?.affectedConsumerDetails || [];
+                  const affected = Array.from(
+                    new Set(breaking.flatMap((c) => c.affectedConsumers || []))
+                  ).map((name) => {
+                    const d = details.find((x) => x.service === name);
+                    const svc = services.find((s) => s.name === name);
+                    const meta = [
+                      d?.ownerTeam ?? svc?.ownerTeam ?? svc?.owner_team,
+                      d?.slackChannel ?? svc?.slackChannel ?? svc?.slack_channel,
+                      d?.contactEmail ?? svc?.contactEmail ?? svc?.contact_email,
+                    ].filter(Boolean);
+                    return meta.length ? `${name} (${meta.join(" · ")})` : name;
+                  });
+                  const link = `${window.location.origin}${buildDashboardPath({
+                    tab: "checks",
+                    checkId: chk.id,
+                  })}`;
+                  const lines = [
+                    `Breaking contract change on ${chk.service_name || chk.service_id} (${chk.endpoint}, ${chk.from_version || "none"} -> ${chk.to_version})`,
+                    ...(affected.length ? [`Impacted: ${affected.join(", ")}`] : []),
+                    ...breaking.map((c) => `- ${c.path}: ${c.detail}`),
+                    ...(chk.diff_result?.migrationSteps?.length
+                      ? ["Migration:", ...chk.diff_result.migrationSteps.map((s) => `- ${s}`)]
+                      : []),
+                    `Inspect diff: ${link}`,
+                  ];
+                  navigator.clipboard.writeText(lines.join("\n"));
+                  showToast("Team alert summary copied.", "success");
+                }}
+                className="cg-btn-ghost px-2 py-1 text-xs"
+              >
+                <Copy size={12} />
+                Copy Team Ping
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const link = `${window.location.origin}${buildDashboardPath({
+                  tab: "checks",
+                  checkId: chk.id,
+                })}`;
+                navigator.clipboard.writeText(link);
+                showToast("Check link copied.", "success");
+              }}
+              className="cg-btn-ghost px-2 py-1 text-xs"
+            >
+              <Link2 size={12} />
+              Copy Link
+            </button>
+          </div>
+        </div>
+
+        {changes.length === 0 ? (
+          <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
+            <Check size={15} />
+            No breaking changes found.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {changes.map((change, idx) => {
+              const isBreaking = change.severity === "breaking";
+              return (
+                <div
+                  key={idx}
+                  className={`rounded-lg border bg-white p-3.5 ${
+                    isBreaking
+                      ? "border-rose-200 border-l-4 border-l-rose-500"
+                      : "border-slate-200 border-l-4 border-l-emerald-500"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                          isBreaking
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-emerald-100 text-emerald-700"
+                        }`}
+                      >
+                        {change.severity}
+                      </span>
+                      <code className="break-all text-sm font-semibold text-slate-900">
+                        {change.path}
+                      </code>
+                    </div>
+
+                    {change.affectedConsumers && change.affectedConsumers.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-slate-500">
+                          Affected:
+                        </span>
+                        {change.affectedConsumers.map((c, i) => {
+                          const detail =
+                            chk.diff_result?.affectedConsumerDetails?.find(
+                              (d) => d.service === c
+                            );
+                          const svc = services.find((s) => s.name === c);
+                          const ownerTeam =
+                            detail?.ownerTeam ??
+                            svc?.ownerTeam ??
+                            svc?.owner_team;
+                          const slackChannel =
+                            detail?.slackChannel ??
+                            svc?.slackChannel ??
+                            svc?.slack_channel;
+                          const contactEmail =
+                            detail?.contactEmail ??
+                            svc?.contactEmail ??
+                            svc?.contact_email;
+                          const meta = [
+                            ownerTeam,
+                            slackChannel,
+                            contactEmail,
+                          ].filter(Boolean);
+                          return (
+                            <span
+                              key={i}
+                              className="inline-flex flex-wrap items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-xs font-medium text-rose-700"
+                            >
+                              <span>{c}</span>
+                              {meta.length > 0 && (
+                                <span className="font-sans text-[11px] font-normal text-rose-600">
+                                  ({meta.join(" · ")})
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-600">
+                    {change.detail}
+                  </p>
+                </div>
+              );
+            })}
+
+            {chk.diff_result?.staleConsumers &&
+              chk.diff_result.staleConsumers.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-800 uppercase">
+                    <AlertTriangle size={12} />
+                    Stale Telemetry Warning
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-amber-900">
+                    {chk.diff_result.staleConsumers.map((s, idx) => (
+                      <li key={idx}>
+                        <span className="font-mono font-semibold">
+                          {s.consumerService}
+                        </span>{" "}
+                        last reported {s.daysSinceLastReport}d ago
+                        (threshold: {s.thresholdDays}d).
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+            {chk.diff_result?.migrationSteps &&
+              chk.diff_result.migrationSteps.length > 0 && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5">
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-indigo-700 uppercase">
+                    Suggested Migration (Expand & Contract)
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
+                    {chk.diff_result.migrationSteps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+      </>
+    );
+  };
+
   // 1. Auth Loading Skeleton
   if (authChecking) {
     return (
@@ -1196,6 +1393,54 @@ export default function App() {
   }
 
   // 3. Authenticated Workspace Dashboard
+  const navTabs = [
+    {
+      id: "overview",
+      label: "Overview",
+      shortLabel: "Overview",
+      icon: LayoutDashboard,
+      count: null,
+    },
+    {
+      id: "services",
+      label: "Services",
+      shortLabel: "Services",
+      icon: Server,
+      count: services.length,
+      tour: "tab-services",
+    },
+    {
+      id: "contracts",
+      label: "Contracts",
+      shortLabel: "Contracts",
+      icon: FileCode,
+      count: contracts.length > 0 ? contracts.length : null,
+      tour: "tab-contracts",
+    },
+    {
+      id: "checks",
+      label: "Checks",
+      shortLabel: "Checks",
+      icon: Activity,
+      count: checks.length,
+      tour: "tab-checks",
+    },
+    {
+      id: "insights",
+      label: "Insights & Schema",
+      shortLabel: "Insights",
+      icon: Sparkles,
+      count: null,
+    },
+    {
+      id: "graph",
+      label: "Graph & Simulator",
+      shortLabel: "Graph",
+      icon: Share2,
+      count: null,
+    },
+  ];
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-slate-50">
       <Toast
@@ -1212,14 +1457,21 @@ export default function App() {
 
       {/* Clean Sticky Top Navigation */}
       <header className="sticky top-0 z-100 border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        <div className="mx-auto max-w-7xl px-3.5 sm:px-6">
           {/* Top Row: Brand, Quick Actions, Workspace Controls */}
-          <div className="flex h-14 items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-14 items-center justify-between gap-2 sm:gap-3">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <BrandMark size={30} />
-              <span className="text-sm font-semibold tracking-tight text-slate-900">
+              <span className="truncate text-sm font-semibold tracking-tight text-slate-900">
                 ContractGuard
               </span>
+              <span
+                title={isLiveConnected ? "Connected" : "Offline"}
+                aria-label={isLiveConnected ? "Connected" : "Offline"}
+                className={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
+                  isLiveConnected ? "bg-emerald-500" : "bg-rose-500"
+                }`}
+              />
 
               <div
                 data-tour="refresh-telemetry"
@@ -1264,16 +1516,40 @@ export default function App() {
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <select
+                aria-label="Environment"
+                value={environment}
+                onChange={(e) =>
+                  setEnvironment(e.target.value as "production" | "staging" | "development")
+                }
+                className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 font-mono text-[11px] font-medium text-slate-700 focus:border-indigo-500 focus:outline-none sm:hidden"
+              >
+                <option value="production">prod</option>
+                <option value="staging">staging</option>
+                <option value="development">dev</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={fetchData}
+                title="Refresh data"
+                aria-label="Refresh data"
+                className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 sm:hidden"
+              >
+                <RefreshCw size={14} />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowCommandPalette(true)}
                 title="Quick search (Ctrl+K / Cmd+K)"
-                className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 lg:inline-flex"
+                aria-label="Quick search"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 lg:px-2.5 lg:py-1.5"
               >
-                <Search size={13} />
-                <span>Jump to...</span>
-                <kbd className="rounded border border-slate-200 bg-white px-1 py-0.2 font-mono text-[10px] text-slate-400">
+                <Search size={14} className="lg:h-[13px] lg:w-[13px]" />
+                <span className="hidden lg:inline">Jump to...</span>
+                <kbd className="hidden rounded border border-slate-200 bg-white px-1 py-0.2 font-mono text-[10px] text-slate-400 lg:inline">
                   ⌘K
                 </kbd>
               </button>
@@ -1282,10 +1558,10 @@ export default function App() {
                 type="button"
                 data-tour="register-service-btn"
                 onClick={() => openServiceModal()}
-                className="cg-btn-primary px-2.5 py-1.5 text-xs"
+                className="cg-btn-primary hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Plus size={14} />
-                <span className="hidden sm:inline">Service</span>
+                <span>Service</span>
               </button>
 
               <button
@@ -1295,7 +1571,7 @@ export default function App() {
                   if (selectedService) setPubService(selectedService);
                   setShowPublishModal(true);
                 }}
-                className="cg-btn-secondary px-2.5 py-1.5 text-xs"
+                className="cg-btn-secondary hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Send size={13} />
                 <span className="hidden md:inline">Publish</span>
@@ -1308,10 +1584,10 @@ export default function App() {
                   if (selectedService) setChkService(selectedService);
                   setShowCheckModal(true);
                 }}
-                className="cg-btn-accent px-2.5 py-1.5 text-xs"
+                className="cg-btn-accent hidden px-2.5 py-1.5 text-xs sm:inline-flex"
               >
                 <Zap size={13} />
-                <span className="hidden sm:inline">Run Check</span>
+                <span>Run Check</span>
               </button>
 
               <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block" />
@@ -1335,9 +1611,10 @@ export default function App() {
                   type="button"
                   onClick={() => setShowAccountModal(true)}
                   title="Workspace & account settings"
-                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100"
+                  aria-label="Workspace and account settings"
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 sm:px-2.5 sm:py-1.5"
                 >
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-semibold text-white">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-semibold text-white sm:h-5 sm:w-5 sm:text-[10px]">
                     {currentUser.name.charAt(0).toUpperCase()}
                   </span>
                   <span className="hidden max-w-[110px] truncate sm:inline">
@@ -1349,7 +1626,7 @@ export default function App() {
                   type="button"
                   onClick={handleLogout}
                   title="Sign out"
-                  className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  className="hidden rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 sm:inline-flex"
                   aria-label="Sign out"
                 >
                   <LogOut size={15} />
@@ -1358,49 +1635,9 @@ export default function App() {
             </div>
           </div>
 
-          {/* Sub-bar: Clean Tab Navigation */}
-          <nav className="-mb-px flex items-center gap-1 overflow-x-auto">
-            {[
-              {
-                id: "overview",
-                label: "Overview",
-                icon: LayoutDashboard,
-                count: null,
-              },
-              {
-                id: "services",
-                label: "Services",
-                icon: Server,
-                count: services.length,
-                tour: "tab-services",
-              },
-              {
-                id: "contracts",
-                label: "Contracts",
-                icon: FileCode,
-                count: contracts.length > 0 ? contracts.length : null,
-                tour: "tab-contracts",
-              },
-              {
-                id: "checks",
-                label: "Checks",
-                icon: Activity,
-                count: checks.length,
-                tour: "tab-checks",
-              },
-              {
-                id: "insights",
-                label: "Insights & Schema",
-                icon: Sparkles,
-                count: null,
-              },
-              {
-                id: "graph",
-                label: "Graph & Simulator",
-                icon: Share2,
-                count: null,
-              },
-            ].map((tab) => {
+          {/* Sub-bar: Desktop & Tablet Tab Navigation (mobile uses fixed bottom bar) */}
+          <nav className="-mb-px hidden items-center gap-1 md:flex">
+            {navTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
@@ -1409,14 +1646,15 @@ export default function App() {
                   type="button"
                   data-tour={tab.tour}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
                     isActive
                       ? "border-indigo-600 text-indigo-600"
                       : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"
                   }`}
                 >
                   <Icon size={14} />
-                  <span>{tab.label}</span>
+                  <span className="lg:hidden">{tab.shortLabel}</span>
+                  <span className="hidden lg:inline">{tab.label}</span>
                   {tab.count !== null && (
                     <span
                       className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
@@ -1443,15 +1681,55 @@ export default function App() {
                 }`}
               >
                 <Compass size={14} />
-                <span className="hidden sm:inline">Guide</span>
+                <span>Guide</span>
               </button>
             )}
           </nav>
         </div>
       </header>
 
+      {/* Mobile Bottom Navigation (zero sideways scrolling) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-100 grid grid-cols-6 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xs md:hidden"
+      >
+        {navTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              data-tour={tab.tour}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 border-t-2 px-1 py-2 text-[10px] font-medium transition-colors ${
+                isActive
+                  ? "border-indigo-600 text-indigo-600"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <span className="relative">
+                <Icon size={17} />
+                {tab.count !== null && tab.count > 0 && (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 min-w-[15px] rounded-full px-1 text-center font-mono text-[9px] leading-[15px] font-semibold ${
+                      isActive
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {tab.count > 99 ? "99+" : tab.count}
+                  </span>
+                )}
+              </span>
+              <span className="max-w-full truncate leading-none">{tab.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-5 pb-20 sm:px-6 md:py-7">
         {/* TAB 0: OVERVIEW */}
         {activeTab === "overview" && (
           <OverviewTab
@@ -1507,12 +1785,12 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
                 {services.length > 0 && (
                   <select
                     value={selectedService}
                     onChange={(e) => setSelectedService(e.target.value)}
-                    className="cg-input w-auto min-w-[180px] py-2 font-mono text-xs font-medium"
+                    className="cg-input w-full py-2 font-mono text-xs font-medium sm:w-auto sm:min-w-[180px]"
                   >
                     {services.map((s) => (
                       <option key={s.id} value={s.name}>
@@ -1524,11 +1802,12 @@ export default function App() {
 
                 <button
                   type="button"
+                  data-tour="publish-contract-btn"
                   onClick={() => {
                     setPubService(selectedService);
                     setShowPublishModal(true);
                   }}
-                  className="cg-btn-primary"
+                  className="cg-btn-primary w-full sm:w-auto"
                 >
                   <Send size={14} />
                   Publish Version
@@ -1570,7 +1849,7 @@ export default function App() {
                       Versions ({contracts.length})
                     </h2>
                   </div>
-                  <div className="max-h-[540px] divide-y divide-slate-100 overflow-y-auto">
+                  <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto lg:max-h-[540px]">
                     {contracts.map((contract, index) => {
                       const isSelected = index === selectedContractIndex;
                       return (
@@ -1606,14 +1885,14 @@ export default function App() {
                 </div>
 
                 {/* Right Panel: Schema Details */}
-                <div className="cg-card overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                    <div>
+                <div className="cg-card min-w-0 overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-sm font-semibold text-indigo-700">
                           v{selectedContract?.version}
                         </span>
-                        <code className="text-sm font-medium text-slate-800">
+                        <code className="break-all text-sm font-medium text-slate-800">
                           {selectedContract?.endpoint}
                         </code>
                         <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
@@ -1622,7 +1901,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                       <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                         <button
                           type="button"
@@ -1688,7 +1967,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="p-5">
+                  <div className="p-4 sm:p-5">
                     {schemaViewMode === "compare" && contracts.length > 1 ? (
                       <div className="space-y-4">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -1696,7 +1975,7 @@ export default function App() {
                           <select
                             value={compareContractIndex}
                             onChange={(e) => setCompareContractIndex(Number(e.target.value))}
-                            className="cg-input w-auto py-1 font-mono text-xs"
+                            className="cg-input w-full max-w-full py-1 font-mono text-xs sm:w-auto"
                           >
                             {contracts.map((c, idx) => (
                               <option key={c.id} value={idx}>
@@ -1719,7 +1998,7 @@ export default function App() {
                             {versionDiffItems.map((item, idx) => (
                               <div
                                 key={idx}
-                                className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                className={`flex flex-col gap-1.5 rounded-lg border px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
                                   item.kind === "removed"
                                     ? "border-rose-200 bg-rose-50/50 text-rose-800"
                                     : item.kind === "added"
@@ -1727,20 +2006,108 @@ export default function App() {
                                     : "border-amber-200 bg-amber-50/50 text-amber-900"
                                 }`}
                               >
-                                <div className="flex items-center gap-2">
-                                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
                                     {item.kind}
                                   </span>
-                                  <code className="font-semibold">{item.name}</code>
+                                  <code className="break-all font-semibold">{item.name}</code>
                                 </div>
-                                <span>{item.detail}</span>
+                                <span className="shrink-0">{item.detail}</span>
                               </div>
                             ))}
                           </div>
                         )}
                       </div>
                     ) : schemaViewMode === "table" && selectedContractFields.length > 0 ? (
-                      <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <>
+                      {/* Mobile Stacked Field Cards */}
+                      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 sm:hidden">
+                        {flattenedSelectedFields.map((row) => {
+                          const { field, path, label, depth } = row;
+                          const normalizedPath = normalizeUsagePath(path);
+                          const readers = endpointConsumers
+                            .filter((c) =>
+                              (c.fieldsUsed || []).some((u) => {
+                                const nu = normalizeUsagePath(u);
+                                return (
+                                  nu === normalizedPath ||
+                                  nu.startsWith(`${normalizedPath}.`)
+                                );
+                              })
+                            )
+                            .map((c) => c.consumerService);
+                          return (
+                            <div key={path} className="space-y-1.5 px-3.5 py-3 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  className="inline-flex min-w-0 items-center gap-1 break-all font-mono font-medium text-slate-900"
+                                  style={{ paddingLeft: `${depth * 10}px` }}
+                                >
+                                  {depth > 0 && <span className="text-slate-300">└</span>}
+                                  <span title={path}>{label}</span>
+                                </span>
+                                {field.required ? (
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                                    Required
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                                    Optional
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                                  {field.type}
+                                  {field.nullable ? " | null" : ""}
+                                </span>
+                                {field.format && (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
+                                    {field.format}
+                                  </span>
+                                )}
+                                {field.enum && field.enum.length > 0 && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                                    enum({field.enum.length})
+                                  </span>
+                                )}
+                                {field.deprecated && (
+                                  <span
+                                    title={[
+                                      field.replacementField
+                                        ? `Use ${field.replacementField}`
+                                        : null,
+                                      field.sunsetDate ? `Sunset: ${field.sunsetDate}` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                    className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                  >
+                                    Deprecated
+                                    {field.replacementField
+                                      ? ` → ${field.replacementField}`
+                                      : ""}
+                                  </span>
+                                )}
+                              </div>
+                              {readers.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {readers.map((r) => (
+                                    <span
+                                      key={r}
+                                      className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700"
+                                    >
+                                      {r}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="hidden overflow-x-auto rounded-lg border border-slate-200 sm:block">
                         <table className="w-full border-collapse text-left text-sm">
                           <thead>
                             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
@@ -1794,6 +2161,24 @@ export default function App() {
                                           enum({field.enum.length})
                                         </span>
                                       )}
+                                      {field.deprecated && (
+                                        <span
+                                          title={[
+                                            field.replacementField
+                                              ? `Use ${field.replacementField}`
+                                              : null,
+                                            field.sunsetDate ? `Sunset: ${field.sunsetDate}` : null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")}
+                                          className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                        >
+                                          Deprecated
+                                          {field.replacementField
+                                            ? ` → ${field.replacementField}`
+                                            : ""}
+                                        </span>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="px-4 py-2.5">
@@ -1829,6 +2214,7 @@ export default function App() {
                           </tbody>
                         </table>
                       </div>
+                      </>
                     ) : (
                       <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
                         {JSON.stringify(selectedContract?.schema || selectedContract, null, 2)}
@@ -1854,13 +2240,13 @@ export default function App() {
                             return (
                               <div
                                 key={c.id}
-                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                                className={`flex items-start justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs sm:items-center ${
                                   isStale
                                     ? "border-amber-200 bg-amber-50/50"
                                     : "border-slate-200 bg-slate-50/70"
                                 }`}
                               >
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
                                   <span className="font-semibold text-slate-900">
                                     {c.consumerService}
                                   </span>
@@ -1873,7 +2259,7 @@ export default function App() {
                                       Stale ({daysSince}d)
                                     </span>
                                   )}
-                                  <code className="text-slate-500">{c.endpoint}</code>
+                                  <code className="break-all text-slate-500">{c.endpoint}</code>
                                   <div className="flex flex-wrap gap-1">
                                     {(c.fieldsUsed || []).map((f) => (
                                       <span
@@ -1889,7 +2275,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => handleDeleteConsumerUsage(c.id)}
                                   title="Remove consumer usage"
-                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -2328,21 +2714,21 @@ export default function App() {
       >
         <div className="space-y-5">
           {/* Active User Card */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
                   {currentUser.name.charAt(0).toUpperCase()}
                 </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{currentUser.name}</div>
-                  <div className="text-xs text-slate-500">{currentUser.email}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900">{currentUser.name}</div>
+                  <div className="truncate text-xs text-slate-500">{currentUser.email}</div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="cg-btn-secondary border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-100"
+                className="cg-btn-secondary shrink-0 border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-100"
               >
                 <LogOut size={13} />
                 Sign Out
@@ -2388,8 +2774,8 @@ export default function App() {
                 <Bell size={13} className="text-indigo-600" />
                 Alerts & Field Retention
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_95px_95px]">
-                <div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_95px_95px]">
+                <div className="col-span-2 sm:col-span-1">
                   <label className="mb-1 block text-[11px] text-slate-500">
                     Alert Webhook URL (Slack / Discord)
                   </label>
@@ -2477,7 +2863,7 @@ export default function App() {
 
           {/* Switch / Register Form */}
           <div className="border-t border-slate-200 pt-4">
-            <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <div className="mb-3 grid w-full grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto">
               <button
                 type="button"
                 onClick={() => {
@@ -2605,7 +2991,7 @@ export default function App() {
                   <p className="font-medium text-slate-800">GitHub OAuth is not configured yet.</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     Create a GitHub OAuth App with callback{" "}
-                    <code className="rounded bg-white px-1.5 py-0.5">
+                    <code className="break-all rounded bg-white px-1.5 py-0.5">
                       http://localhost:4000/auth/github/callback
                     </code>{" "}
                     and set <code className="rounded bg-white px-1.5 py-0.5">GITHUB_CLIENT_ID</code>{" "}
@@ -2635,7 +3021,7 @@ export default function App() {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
               <div className="flex items-center gap-2 text-xs text-slate-700">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 <span>

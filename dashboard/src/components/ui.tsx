@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Plus,
-  Shield,
   Sparkles,
   X,
 } from "lucide-react";
@@ -15,13 +14,42 @@ export function errorMessage(err: unknown): string {
 }
 
 export function BrandMark({ size = 32 }: { size?: number }) {
+  const gradId = useId();
   return (
-    <div
-      className="flex shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white shadow-xs"
-      style={{ width: size, height: size }}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="shrink-0 shadow-xs"
+      style={{ borderRadius: Math.max(5, Math.round(size * 0.25)) }}
     >
-      <Shield size={Math.round(size * 0.56)} className="text-indigo-400" strokeWidth={2.2} />
-    </div>
+      <defs>
+        <linearGradient id={gradId} x1="16" y1="6" x2="27" y2="26" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#818cf8" />
+          <stop offset="1" stopColor="#4f46e5" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="8" fill="#0f172a" />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="#ffffff" strokeOpacity="0.1" />
+      <path
+        d="M14.5 7.5L7.5 11.5V20.5L14.5 24.5"
+        stroke="#f8fafc"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M18.2 7.8L24.5 11.5V12.2M24.5 16H17.8M24.5 16V20.5L17.5 24.5"
+        stroke={`url(#${gradId})`}
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="13.5" cy="16" r="2" fill="#34d399" />
+    </svg>
   );
 }
 
@@ -63,30 +91,30 @@ export function Modal({
       }}
     >
       <div className={`cg-modal-panel ${maxWidth}`}>
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
-          <div className="flex items-center gap-3">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 items-center gap-3">
             {Icon && (
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
                 <Icon size={18} />
               </div>
             )}
-            <div>
+            <div className="min-w-0">
               <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-              {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+              {subtitle && <p className="mt-0.5 break-words text-xs text-slate-500">{subtitle}</p>}
             </div>
           </div>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
               aria-label="Close modal"
             >
               <X size={18} />
             </button>
           )}
         </div>
-        <div className="px-6 py-5">{children}</div>
+        <div className="px-4 py-4 sm:px-6 sm:py-5">{children}</div>
       </div>
     </div>
   );
@@ -118,7 +146,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () =
 
   return (
     <div
-      className={`fixed right-5 bottom-5 z-500 flex max-w-md items-center gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${styles}`}
+      className={`fixed inset-x-3 bottom-[70px] z-500 flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg md:inset-x-auto md:right-5 md:bottom-5 md:max-w-md ${styles}`}
     >
       <Icon size={16} className={`shrink-0 ${iconColor}`} />
       <span className="flex-1 leading-snug">{toast.message}</span>
@@ -277,13 +305,13 @@ export function SchemaFieldsEditor({
 
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <label className="cg-label mb-0">{label}</label>
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+        <div className="grid w-full grid-cols-3 rounded-lg border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto">
           <button
             type="button"
             onClick={() => setMode("builder")}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs ${
               mode === "builder"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -294,7 +322,7 @@ export function SchemaFieldsEditor({
           <button
             type="button"
             onClick={() => setMode("sample")}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs ${
               mode === "sample"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -305,7 +333,7 @@ export function SchemaFieldsEditor({
           <button
             type="button"
             onClick={() => setMode("json")}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs ${
               mode === "json"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -342,42 +370,73 @@ export function SchemaFieldsEditor({
       ) : mode === "builder" ? (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {fields.map((field, idx) => (
-            <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-              <input
-                type="text"
-                placeholder="Field name (e.g. id)"
-                value={field.name}
-                onChange={(e) => updateRow(idx, "name", e.target.value)}
-                className="cg-input min-w-0 flex-[2] font-mono text-xs"
-              />
-              <select
-                value={field.type}
-                onChange={(e) => updateRow(idx, "type", e.target.value as FieldType)}
-                className="cg-input w-28 shrink-0 font-mono text-xs"
-              >
-                <option value="string">string</option>
-                <option value="number">number</option>
-                <option value="boolean">boolean</option>
-                <option value="object">object</option>
-                <option value="array">array</option>
-              </select>
-              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-slate-600">
+            <div key={idx} className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                 <input
-                  type="checkbox"
-                  checked={field.required}
-                  onChange={(e) => updateRow(idx, "required", e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600"
+                  type="text"
+                  placeholder="Field name (e.g. id)"
+                  value={field.name}
+                  onChange={(e) => updateRow(idx, "name", e.target.value)}
+                  className="cg-input w-full min-w-0 font-mono text-xs sm:w-auto sm:flex-[2]"
                 />
-                Req
-              </label>
-              <button
-                type="button"
-                onClick={() => removeRow(idx)}
-                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-                aria-label="Remove field"
-              >
-                <X size={14} />
-              </button>
+                <select
+                  value={field.type}
+                  onChange={(e) => updateRow(idx, "type", e.target.value as FieldType)}
+                  className="cg-input flex-1 font-mono text-xs sm:w-28 sm:flex-none sm:shrink-0"
+                >
+                  <option value="string">string</option>
+                  <option value="number">number</option>
+                  <option value="boolean">boolean</option>
+                  <option value="object">object</option>
+                  <option value="array">array</option>
+                </select>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={field.required}
+                    onChange={(e) => updateRow(idx, "required", e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-indigo-600"
+                  />
+                  Req
+                </label>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-amber-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(field.deprecated)}
+                    onChange={(e) => updateRow(idx, "deprecated", e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-amber-600"
+                  />
+                  Dep
+                </label>
+                <button
+                  type="button"
+                  onClick={() => removeRow(idx)}
+                  className="rounded-md p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                  aria-label="Remove field"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {field.deprecated && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:pl-2">
+                  <input
+                    type="date"
+                    aria-label="Sunset date"
+                    value={field.sunsetDate || ""}
+                    onChange={(e) => updateRow(idx, "sunsetDate", e.target.value || undefined)}
+                    className="cg-input py-1 font-mono text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Replacement field (e.g. postalCode)"
+                    value={field.replacementField || ""}
+                    onChange={(e) =>
+                      updateRow(idx, "replacementField", e.target.value || undefined)
+                    }
+                    className="cg-input py-1 font-mono text-xs"
+                  />
+                </div>
+              )}
             </div>
           ))}
           <button

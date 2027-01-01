@@ -12,6 +12,9 @@ export interface SchemaField {
   unionTypes?: FieldType[];
   enum?: FieldEnumValue[];
   format?: string;
+  deprecated?: boolean;
+  sunsetDate?: string;
+  replacementField?: string;
   children?: SchemaField[];
   items?: SchemaField;
 }
@@ -91,6 +94,37 @@ export interface RuntimeDriftEvent {
   expected?: string;
   actual?: string;
   occurrences?: number;
+}
+
+export type DeprecationStatus = "ready_to_remove" | "in_migration" | "overdue";
+
+export interface DeprecatedFieldEntry {
+  service: string;
+  endpoint: string;
+  interactionType: InteractionType;
+  version: string;
+  path: string;
+  type: FieldType;
+  sunsetDate: string | null;
+  daysUntilSunset: number | null;
+  replacementField: string | null;
+  totalEndpointConsumers: number;
+  remainingConsumers: string[];
+  migratedConsumers: string[];
+  activeConsumerCount: number;
+  migratedCount: number;
+  status: DeprecationStatus;
+  readyToRemove: boolean;
+}
+
+export interface DeprecationsReport {
+  summary: {
+    totalDeprecated: number;
+    readyToRemoveCount: number;
+    inMigrationCount: number;
+    overdueCount: number;
+  };
+  fields: DeprecatedFieldEntry[];
 }
 
 export interface DiffResult {

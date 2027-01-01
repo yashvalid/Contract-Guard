@@ -50,13 +50,13 @@ export default function ChecksTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal size={14} className="text-slate-400" />
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <SlidersHorizontal size={14} className="shrink-0 text-slate-400" />
             <select
               value={checkServiceFilter}
               onChange={(e) => setCheckServiceFilter(e.target.value)}
-              className="cg-input w-auto min-w-[170px] py-2 text-xs font-medium"
+              className="cg-input w-full py-2 text-xs font-medium sm:w-auto sm:min-w-[170px]"
             >
               <option value="">All Services</option>
               {services.map((s) => (
@@ -67,7 +67,12 @@ export default function ChecksTab({
             </select>
           </div>
 
-          <button type="button" onClick={onRunCheck} className="cg-btn-accent">
+          <button
+            type="button"
+            data-tour="ci-check-btn"
+            onClick={onRunCheck}
+            className="cg-btn-accent w-full sm:w-auto"
+          >
             <Zap size={14} />
             Run Check
           </button>
@@ -75,20 +80,20 @@ export default function ChecksTab({
       </div>
 
       {checks.length > 0 && (
-        <div className="mb-5 grid grid-cols-3 gap-3 sm:max-w-md">
-          <div className="cg-card px-4 py-3">
+        <div className="mb-5 grid grid-cols-3 gap-2 sm:max-w-md sm:gap-3">
+          <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="text-[11px] font-medium text-slate-500">Total</div>
             <div className="mt-0.5 font-mono text-lg font-semibold text-slate-900">
               {checkStats.total}
             </div>
           </div>
-          <div className="cg-card px-4 py-3">
+          <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="text-[11px] font-medium text-emerald-600">Passed</div>
             <div className="mt-0.5 font-mono text-lg font-semibold text-emerald-700">
               {checkStats.passed}
             </div>
           </div>
-          <div className="cg-card px-4 py-3">
+          <div className="cg-card px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="text-[11px] font-medium text-rose-600">Failed</div>
             <div className="mt-0.5 font-mono text-lg font-semibold text-rose-700">
               {checkStats.failed}

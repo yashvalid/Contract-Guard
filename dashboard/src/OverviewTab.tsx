@@ -69,7 +69,7 @@ export default function OverviewTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button type="button" onClick={onAddService} className="cg-btn-primary">
             <Plus size={14} />
             Add Service
@@ -78,7 +78,11 @@ export default function OverviewTab({
             <Send size={13} />
             Publish Contract
           </button>
-          <button type="button" onClick={onRunCheck} className="cg-btn-accent">
+          <button
+            type="button"
+            onClick={onRunCheck}
+            className="cg-btn-accent col-span-2 sm:col-span-1"
+          >
             <Zap size={13} />
             Run Check
           </button>
@@ -90,11 +94,11 @@ export default function OverviewTab({
         <button
           type="button"
           onClick={() => onOpenTab("services")}
-          className="cg-card cg-card-hover p-4 text-left"
+          className="cg-card cg-card-hover p-3.5 text-left sm:p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Services</span>
-            <Server size={14} className="text-slate-400" />
+            <Server size={14} className="shrink-0 text-slate-400" />
           </div>
           <div className="mt-1.5 font-mono text-2xl font-semibold text-slate-900">
             {loading ? "—" : services.length}
@@ -107,11 +111,11 @@ export default function OverviewTab({
         <button
           type="button"
           onClick={() => onOpenTab("graph")}
-          className="cg-card cg-card-hover p-4 text-left"
+          className="cg-card cg-card-hover p-3.5 text-left sm:p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Consumer Links</span>
-            <Users size={14} className="text-slate-400" />
+            <Users size={14} className="shrink-0 text-slate-400" />
           </div>
           <div className="mt-1.5 font-mono text-2xl font-semibold text-slate-900">
             {loading ? "—" : stats.totalConsumers}
@@ -122,11 +126,11 @@ export default function OverviewTab({
         <button
           type="button"
           onClick={() => onOpenTab("checks")}
-          className="cg-card cg-card-hover p-4 text-left"
+          className="cg-card cg-card-hover p-3.5 text-left sm:p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Check Pass Rate</span>
-            <Activity size={14} className="text-emerald-500" />
+            <Activity size={14} className="shrink-0 text-emerald-500" />
           </div>
           <div className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700">
             {stats.passRate !== null ? `${stats.passRate}%` : "—"}
@@ -139,11 +143,11 @@ export default function OverviewTab({
         <button
           type="button"
           onClick={() => onOpenTab("checks")}
-          className="cg-card cg-card-hover p-4 text-left"
+          className="cg-card cg-card-hover p-3.5 text-left sm:p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Breaking Checks</span>
-            <XCircle size={14} className="text-rose-500" />
+            <XCircle size={14} className="shrink-0 text-rose-500" />
           </div>
           <div className="mt-1.5 font-mono text-2xl font-semibold text-rose-700">
             {loading ? "—" : stats.failedChecks}
@@ -156,7 +160,7 @@ export default function OverviewTab({
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Recent Checks */}
         <div className="cg-card overflow-hidden lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
             <h2 className="text-sm font-semibold text-slate-900">Recent Checks</h2>
             <button
               type="button"
@@ -169,7 +173,7 @@ export default function OverviewTab({
           </div>
 
           {recentChecks.length === 0 ? (
-            <div className="px-5 py-10 text-center text-xs text-slate-500">
+            <div className="px-4 py-10 text-center text-xs text-slate-500 sm:px-5">
               No checks recorded yet. Run a check to verify schema compatibility.
             </div>
           ) : (
@@ -184,9 +188,9 @@ export default function OverviewTab({
                     key={chk.id}
                     type="button"
                     onClick={() => onOpenCheck(chk.id)}
-                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-slate-50"
+                    className="flex w-full flex-col gap-2 px-4 py-3 text-left transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5 sm:items-center sm:gap-3">
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
                           isFail
@@ -197,19 +201,19 @@ export default function OverviewTab({
                         {isFail ? <XCircle size={11} /> : <CheckCircle2 size={11} />}
                         {chk.verdict.toUpperCase()}
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-semibold text-slate-900">
                           {chk.service_name || chk.service_id}{" "}
                           <code className="font-normal text-slate-500">{chk.endpoint}</code>
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
                           {chk.from_version || "none"} → {chk.to_version}
                           {chk.triggered_by ? ` · ${chk.triggered_by}` : ""}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center justify-end gap-2">
                       {breakingCount > 0 && (
                         <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700">
                           {breakingCount} breaking
@@ -226,7 +230,7 @@ export default function OverviewTab({
 
         {/* Services Quick List */}
         <div className="cg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
             <h2 className="text-sm font-semibold text-slate-900">Services</h2>
             <button
               type="button"
@@ -239,7 +243,7 @@ export default function OverviewTab({
           </div>
 
           {services.length === 0 ? (
-            <div className="px-5 py-10 text-center text-xs text-slate-500">
+            <div className="px-4 py-10 text-center text-xs text-slate-500 sm:px-5">
               No services registered yet.
             </div>
           ) : (
@@ -251,13 +255,13 @@ export default function OverviewTab({
                     key={svc.id}
                     type="button"
                     onClick={() => onOpenService(svc.name)}
-                    className="flex w-full items-center justify-between gap-2 px-5 py-3 text-left transition-colors hover:bg-slate-50"
+                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-slate-50 sm:px-5"
                   >
                     <div className="min-w-0">
                       <div className="truncate font-mono text-xs font-semibold text-slate-900">
                         {svc.name}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                         {ownerTeam && (
                           <span className="text-indigo-600">{ownerTeam}</span>
                         )}

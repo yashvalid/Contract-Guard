@@ -177,7 +177,7 @@ export default function AuthLandingView({
                         setAuthMode("login");
                         setAuthError("");
                       }}
-                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
                         authMode === "login"
                           ? "bg-white text-slate-900 shadow-2xs"
                           : "text-slate-600 hover:text-slate-900"
@@ -191,7 +191,7 @@ export default function AuthLandingView({
                         setAuthMode("register");
                         setAuthError("");
                       }}
-                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs ${
                         authMode === "register"
                           ? "bg-white text-slate-900 shadow-2xs"
                           : "text-slate-600 hover:text-slate-900"
@@ -420,7 +420,7 @@ export default function AuthLandingView({
                 ))}
               </div>
 
-              <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-200">
+              <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-slate-200 sm:p-4 sm:text-xs">
                 {landingCodeTab === "producer"
                   ? `import { ContractGuardProducerSdk } from "./sdk/index.js";
 

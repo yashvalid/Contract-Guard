@@ -336,7 +336,12 @@ export default function FeatureChecklist({
       const selector = currentUser
         ? activeTourStep.tourSelector
         : '[data-tour="landing-demo-login"]';
-      const el = document.querySelector(selector);
+      const candidates = Array.from(document.querySelectorAll(selector));
+      const el =
+        candidates.find((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        }) || null;
 
       if (el) {
         if (attachedElement !== el) {
@@ -429,7 +434,7 @@ export default function FeatureChecklist({
     onToggle,
   ]);
 
-  const isMobile = viewport.w <= 768;
+  const isMobile = viewport.w < 768;
 
   const getCoachmarkPosition = () => {
     const margin = isMobile ? 12 : 16;
@@ -497,7 +502,7 @@ export default function FeatureChecklist({
     <>
       {/* 1. Floating Launcher Pill (authenticated workspace only) */}
       {currentUser && !checklistCompleted && !tourActive && !isOpen && (
-        <div className="fixed right-5 bottom-5 z-200">
+        <div className="fixed right-3.5 bottom-[70px] z-200 md:right-5 md:bottom-5">
           <button
             type="button"
             onClick={onToggle}
@@ -755,11 +760,11 @@ export default function FeatureChecklist({
         <div
           className="animate-fade-in fixed z-300 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
           style={{
-            bottom: isMobile ? "12px" : "20px",
+            bottom: isMobile ? (currentUser ? "70px" : "12px") : "20px",
             right: isMobile ? "12px" : "20px",
             left: isMobile ? "12px" : "auto",
             width: isMobile ? "calc(100vw - 24px)" : "min(380px, calc(100vw - 32px))",
-            maxHeight: isMobile ? "74dvh" : "calc(100dvh - 96px)",
+            maxHeight: isMobile ? (currentUser ? "calc(100dvh - 140px)" : "74dvh") : "calc(100dvh - 96px)",
           }}
         >
           {/* Drawer Header */}

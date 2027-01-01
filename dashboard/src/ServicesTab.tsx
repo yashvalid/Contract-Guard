@@ -46,7 +46,7 @@ export default function ServicesTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           {services.length > 0 && (
             <div className="relative w-full sm:w-56">
               <Search
