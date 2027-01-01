@@ -4,7 +4,7 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { analyzeUnusedFields, detectStaleConsumers } from "../src/diff/unused.js";
 import { detectRuntimeDrift } from "../sdk/drift.js";
-import { ContractGuardEventSdk, ContractGuardHttpSdk } from "../sdk/index.js";
+import { ContractGuardEventSdk, ContractGuardHttpSdk, ContractGuardProducerSdk } from "../sdk/index.js";
 import type { ConsumerUsage, ContractSchema, SchemaField } from "../src/types.js";
 
 const mockGetLatestContract = vi.fn();
@@ -115,6 +115,37 @@ describe("Runtime Schema Drift Detector", () => {
     expect(byKey.has("undeclared_field:shadowField")).toBe(true);
     expect(drifts).toHaveLength(4);
   });
+
+  it("detects enum mismatches, format violations, and drift in later array elements", () => {
+    const richFields: SchemaField[] = [
+      { name: "status", type: "string", enum: ["active", "paused"], required: true },
+      { name: "email", type: "string", format: "email", required: true },
+      {
+        name: "items",
+        type: "array",
+        required: true,
+        items: {
+          name: "items",
+          type: "object",
+          required: true,
+          children: [{ name: "sku", type: "string", required: true }],
+        },
+      },
+    ];
+
+    const drifts = detectRuntimeDrift(richFields, {
+      status: "archived",
+      email: "not-an-email",
+      items: [{ sku: "A1" }, { sku: 999 }],
+    });
+
+    const keys = drifts.map((d) => `${d.kind}:${d.path}`).sort();
+    expect(keys).toEqual([
+      "type_mismatch:email",
+      "type_mismatch:items.items.sku",
+      "type_mismatch:status",
+    ]);
+  });
 });
 
 describe("SDK Async Drift Reporting", () => {
@@ -212,6 +243,28 @@ describe("SDK Async Drift Reporting", () => {
       actual: "string",
     });
     sdk.destroy();
+  });
+
+  it("ContractGuardProducerSdk tracks environment and rootType array payloads", () => {
+    const producer = new ContractGuardProducerSdk({
+      service: "catalog-service",
+      version: "1.2.0",
+      environment: "staging",
+      flushIntervalMs: 0,
+    });
+    producer.recordSample("GET /products", "http_response", [
+      { id: "p_1", price: 19.99 },
+    ]);
+    const built = producer.buildContracts();
+    expect(built).toHaveLength(1);
+    expect(built[0]).toMatchObject({
+      service: "catalog-service",
+      endpoint: "GET /products",
+      environment: "staging",
+      rootType: "array",
+      version: "1.2.0",
+    });
+    producer.destroy();
   });
 });
 

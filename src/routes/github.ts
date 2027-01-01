@@ -71,10 +71,21 @@ interface GitHubRepo {
 }
 
 interface OAuthStatePayload {
+  purpose?: string;
   mode?: string;
   userId?: string;
   nonce?: string;
 }
+
+const OAUTH_NONCE_COOKIE = "cg_oauth_nonce";
+const OAUTH_STATE_PURPOSE = "github_oauth_state";
+const OAUTH_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  maxAge: 10 * 60 * 1000,
+  path: "/",
+};
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -131,11 +142,13 @@ githubOAuthCallbackRouter.get("/github", (_req, res) => {
     return;
   }
 
+  const nonce = crypto.randomBytes(16).toString("hex");
   const state = jwt.sign(
-    { mode: "login", nonce: crypto.randomBytes(8).toString("hex") },
+    { purpose: OAUTH_STATE_PURPOSE, mode: "login", nonce },
     stateSecret,
     { expiresIn: "10m" }
   );
+  res.cookie(OAUTH_NONCE_COOKIE, nonce, OAUTH_COOKIE_OPTIONS);
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -153,6 +166,14 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
   const { clientId, clientSecret, frontendUrl, callbackUrl, stateSecret, configured } =
     getOAuthConfig();
 
+  const expectedNonce = req.cookies?.[OAUTH_NONCE_COOKIE] as string | undefined;
+  res.clearCookie(OAUTH_NONCE_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  });
+
   if (error) {
     res.redirect(`${frontendUrl}?github_error=${encodeURIComponent(String(error))}`);
     return;
@@ -167,6 +188,16 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
   try {
     decodedState = jwt.verify(String(state), stateSecret) as OAuthStatePayload;
   } catch {
+    res.redirect(`${frontendUrl}?github_error=invalid_state`);
+    return;
+  }
+
+  if (
+    decodedState.purpose !== OAUTH_STATE_PURPOSE ||
+    !decodedState.nonce ||
+    !expectedNonce ||
+    decodedState.nonce !== expectedNonce
+  ) {
     res.redirect(`${frontendUrl}?github_error=invalid_state`);
     return;
   }
@@ -206,29 +237,31 @@ githubOAuthCallbackRouter.get("/github/callback", async (req, res) => {
     );
 
     if (decodedState.mode === "login") {
-      let primaryEmail = ghUser.email || null;
-      if (!primaryEmail) {
-        try {
-          const emails = await fetchGitHubJson<GitHubEmail[]>(
-            "https://api.github.com/user/emails",
-            tokenData.access_token
-          );
-          if (Array.isArray(emails)) {
-            const best =
-              emails.find((e) => e.primary && e.verified) ||
-              emails.find((e) => e.verified) ||
-              emails[0];
-            primaryEmail = best?.email || null;
+      let primaryEmail: string | null = null;
+      let emailVerified = false;
+      try {
+        const emails = await fetchGitHubJson<GitHubEmail[]>(
+          "https://api.github.com/user/emails",
+          tokenData.access_token
+        );
+        if (Array.isArray(emails)) {
+          const verified =
+            emails.find((e) => e.primary && e.verified) ||
+            emails.find((e) => e.verified);
+          if (verified?.email) {
+            primaryEmail = verified.email;
+            emailVerified = true;
           }
-        } catch {
-          // Fall back to noreply GitHub email
         }
+      } catch {
+        // Fall back to noreply GitHub email
       }
 
       const { token } = await findOrCreateGitHubUser({
         username: ghUser.login,
         name: ghUser.name,
         email: primaryEmail,
+        emailVerified,
         avatarUrl: ghUser.avatar_url,
         accessToken: tokenData.access_token,
       });
@@ -274,11 +307,13 @@ githubRouter.get("/connect", (req, res) => {
     return;
   }
 
+  const nonce = crypto.randomBytes(16).toString("hex");
   const state = jwt.sign(
-    { userId: req.user!.id, nonce: crypto.randomBytes(8).toString("hex") },
+    { purpose: OAUTH_STATE_PURPOSE, userId: req.user!.id, nonce },
     stateSecret,
     { expiresIn: "10m" }
   );
+  res.cookie(OAUTH_NONCE_COOKIE, nonce, OAUTH_COOKIE_OPTIONS);
 
   const params = new URLSearchParams({
     client_id: clientId,

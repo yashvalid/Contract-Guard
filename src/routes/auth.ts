@@ -14,14 +14,18 @@ import { assertSafeWebhookUrl } from "../security/webhook.js";
 
 export const authRouter = Router();
 
-function authRateLimit(maxRequests = 20, windowMs = 15 * 60 * 1000) {
+export function createRateLimiter(
+  maxRequests = 20,
+  windowMs = 15 * 60 * 1000,
+  errorMsg = "Too many requests. Please try again later."
+) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   return (req: Request, res: Response, next: NextFunction): void => {
     if (process.env.NODE_ENV === "test") {
       next();
       return;
     }
-    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const key = req.user?.id || req.ip || req.socket.remoteAddress || "unknown";
     const now = Date.now();
     if (buckets.size > 5000) {
       for (const [k, v] of buckets) {
@@ -38,12 +42,19 @@ function authRateLimit(maxRequests = 20, windowMs = 15 * 60 * 1000) {
     if (bucket.count > maxRequests) {
       const retryAfterSec = Math.ceil((bucket.resetAt - now) / 1000);
       res.setHeader("Retry-After", String(retryAfterSec));
-      res.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+      res.status(429).json({ error: errorMsg });
       return;
     }
     next();
   };
 }
+
+const authRateLimit = (maxRequests = 20, windowMs = 15 * 60 * 1000) =>
+  createRateLimiter(
+    maxRequests,
+    windowMs,
+    "Too many authentication attempts. Please try again later."
+  );
 
 export const COOKIE_NAME = "token";
 export const COOKIE_OPTIONS: CookieOptions = {
@@ -137,7 +148,9 @@ authRouter.put("/settings", authenticateUser, async (req, res) => {
     };
     if (alertWebhookUrl && typeof alertWebhookUrl === "string" && alertWebhookUrl.trim()) {
       try {
-        await assertSafeWebhookUrl(alertWebhookUrl);
+        await assertSafeWebhookUrl(alertWebhookUrl, {
+          resolveDns: process.env.NODE_ENV !== "test",
+        });
       } catch (err) {
         res.status(400).json({ error: errorMessage(err) });
         return;

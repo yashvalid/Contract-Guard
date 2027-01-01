@@ -78,6 +78,10 @@ export function generateApiKey(): string {
   return `cg_live_${crypto.randomBytes(16).toString("hex")}`;
 }
 
+export function hashApiKey(apiKey: string): string {
+  return crypto.createHash("sha256").update(apiKey).digest("hex");
+}
+
 /**
  * Generate a JWT token for a user
  */
@@ -158,29 +162,20 @@ export async function registerUser({
   const salt = await bcrypt.genSalt(10);
   const passwordHash = await bcrypt.hash(password, salt);
   const apiKey = generateApiKey();
+  const encryptedApiKey = encryptSecret(apiKey);
+  const apiKeyHash = hashApiKey(apiKey);
 
   const result = await pool.query<UserRow>(
-    `INSERT INTO users (name, email, password_hash, api_key)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, name, email, api_key, checklist_progress, checklist_completed, created_at`,
-    [name.trim(), cleanEmail, passwordHash, apiKey]
+    `INSERT INTO users (name, email, password_hash, api_key, api_key_hash)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING ${USER_SELECT_COLS}`,
+    [name.trim(), cleanEmail, passwordHash, encryptedApiKey, apiKeyHash]
   );
 
-  const user = result.rows[0];
+  const user = formatUserRow(result.rows[0]);
   const token = generateToken(user);
 
-  return {
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      apiKey: user.api_key,
-      checklistProgress: formatChecklistProgress(user.checklist_progress),
-      checklistCompleted: Boolean(user.checklist_completed),
-      createdAt: user.created_at,
-    },
-    token,
-  };
+  return { user, token };
 }
 
 /**
@@ -199,7 +194,7 @@ export async function loginUser({
   const cleanEmail = email.trim().toLowerCase();
 
   const result = await pool.query<UserRow>(
-    "SELECT id, name, email, password_hash, api_key, checklist_progress, checklist_completed, created_at FROM users WHERE LOWER(email) = LOWER($1)",
+    `SELECT ${USER_SELECT_COLS}, password_hash FROM users WHERE LOWER(email) = LOWER($1)`,
     [cleanEmail]
   );
 
@@ -207,26 +202,16 @@ export async function loginUser({
     throw new Error("Invalid email or password");
   }
 
-  const user = result.rows[0];
-  const isMatch = await bcrypt.compare(password, user.password_hash || "");
+  const row = result.rows[0];
+  const isMatch = await bcrypt.compare(password, row.password_hash || "");
   if (!isMatch) {
     throw new Error("Invalid email or password");
   }
 
+  const user = formatUserRow(row);
   const token = generateToken(user);
 
-  return {
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      apiKey: user.api_key,
-      checklistProgress: formatChecklistProgress(user.checklist_progress),
-      checklistCompleted: Boolean(user.checklist_completed),
-      createdAt: user.created_at,
-    },
-    token,
-  };
+  return { user, token };
 }
 
 function formatUserRow(u: UserRow): User {
@@ -234,13 +219,13 @@ function formatUserRow(u: UserRow): User {
     id: u.id,
     name: u.name,
     email: u.email,
-    apiKey: u.api_key,
+    apiKey: decryptSecret(u.api_key) || "",
     checklistProgress: formatChecklistProgress(u.checklist_progress),
     checklistCompleted: Boolean(u.checklist_completed),
     githubConnected: Boolean(u.github_access_token),
     githubUsername: u.github_username || null,
     githubAvatarUrl: u.github_avatar_url || null,
-    alertWebhookUrl: u.alert_webhook_url || "",
+    alertWebhookUrl: decryptSecret(u.alert_webhook_url) || "",
     consumerTtlDays: Number(u.consumer_ttl_days) || 30,
     staleTelemetryDays: Number(u.stale_telemetry_days) || 14,
     createdAt: u.created_at,
@@ -267,8 +252,8 @@ export async function getUserById(id: string): Promise<User | null> {
  */
 export async function getUserByApiKey(apiKey: string): Promise<User | null> {
   const result = await pool.query<UserRow>(
-    `SELECT ${USER_SELECT_COLS} FROM users WHERE api_key = $1`,
-    [apiKey]
+    `SELECT ${USER_SELECT_COLS} FROM users WHERE api_key_hash = $1 OR api_key = $2 LIMIT 1`,
+    [hashApiKey(apiKey), apiKey]
   );
   if (result.rows.length === 0) return null;
   return formatUserRow(result.rows[0]);
@@ -288,6 +273,7 @@ export async function updateWorkspaceSettings(
 ): Promise<User> {
   const cleanUrl =
     typeof alertWebhookUrl === "string" ? alertWebhookUrl.trim() || null : null;
+  const encryptedUrl = encryptSecret(cleanUrl);
   const ttl = Math.max(1, Math.min(365, Number(consumerTtlDays) || 30));
   const staleDays = Math.max(1, Math.min(365, Number(staleTelemetryDays) || 14));
 
@@ -298,7 +284,7 @@ export async function updateWorkspaceSettings(
          stale_telemetry_days = $3
      WHERE id = $4
      RETURNING ${USER_SELECT_COLS}`,
-    [cleanUrl, ttl, staleDays, userId]
+    [encryptedUrl, ttl, staleDays, userId]
   );
   if (result.rows.length === 0) throw new Error("User not found");
   return formatUserRow(result.rows[0]);
@@ -319,8 +305,7 @@ export async function saveGitHubConnection(
          github_username = $2,
          github_avatar_url = $3
      WHERE id = $4
-     RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
-               github_access_token, github_username, github_avatar_url, created_at`,
+     RETURNING ${USER_SELECT_COLS}`,
     [encryptedToken, username || null, avatarUrl || null, userId]
   );
   if (result.rows.length === 0) throw new Error("User not found");
@@ -359,12 +344,14 @@ export async function findOrCreateGitHubUser({
   username,
   name,
   email,
+  emailVerified = false,
   avatarUrl,
   accessToken,
 }: {
   username: string;
   name?: string | null;
   email?: string | null;
+  emailVerified?: boolean;
   avatarUrl?: string | null;
   accessToken: string;
 }): Promise<{ user: User; token: string }> {
@@ -377,12 +364,19 @@ export async function findOrCreateGitHubUser({
     .toLowerCase();
   const displayName = (name && name.trim()) || username;
 
-  const existing = await pool.query<{ id: string }>(
-    `SELECT id FROM users
-     WHERE LOWER(github_username) = LOWER($1) OR LOWER(email) = LOWER($2)
-     LIMIT 1`,
-    [username, cleanEmail]
-  );
+  const existing = emailVerified
+    ? await pool.query<{ id: string }>(
+        `SELECT id FROM users
+         WHERE LOWER(github_username) = LOWER($1) OR LOWER(email) = LOWER($2)
+         LIMIT 1`,
+        [username, cleanEmail]
+      )
+    : await pool.query<{ id: string }>(
+        `SELECT id FROM users
+         WHERE LOWER(github_username) = LOWER($1)
+         LIMIT 1`,
+        [username]
+      );
 
   let userRow: UserRow;
   const encryptedToken = encryptSecret(accessToken);
@@ -393,8 +387,7 @@ export async function findOrCreateGitHubUser({
            github_username = $2,
            github_avatar_url = COALESCE($3, github_avatar_url)
        WHERE id = $4
-       RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
-                 github_access_token, github_username, github_avatar_url, created_at`,
+       RETURNING ${USER_SELECT_COLS}`,
       [encryptedToken, username, avatarUrl || null, existing.rows[0].id]
     );
     userRow = updated.rows[0];
@@ -404,16 +397,18 @@ export async function findOrCreateGitHubUser({
       10
     );
     const apiKey = generateApiKey();
+    const encryptedApiKey = encryptSecret(apiKey);
+    const apiKeyHash = hashApiKey(apiKey);
     const created = await pool.query<UserRow>(
-      `INSERT INTO users (name, email, password_hash, api_key, github_access_token, github_username, github_avatar_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, name, email, api_key, checklist_progress, checklist_completed,
-                 github_access_token, github_username, github_avatar_url, created_at`,
+      `INSERT INTO users (name, email, password_hash, api_key, api_key_hash, github_access_token, github_username, github_avatar_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING ${USER_SELECT_COLS}`,
       [
         displayName,
         cleanEmail,
         randomPasswordHash,
-        apiKey,
+        encryptedApiKey,
+        apiKeyHash,
         encryptedToken,
         username,
         avatarUrl || null,
@@ -432,17 +427,18 @@ export async function findOrCreateGitHubUser({
  */
 export async function regenerateApiKey(userId: string): Promise<string> {
   const newKey = generateApiKey();
-  const result = await pool.query<{ api_key: string }>(
+  const result = await pool.query<{ id: string }>(
     `UPDATE users
-     SET api_key = $1
-     WHERE id = $2
-     RETURNING id, name, email, api_key`,
-    [newKey, userId]
+     SET api_key = $1,
+         api_key_hash = $2
+     WHERE id = $3
+     RETURNING id`,
+    [encryptSecret(newKey), hashApiKey(newKey), userId]
   );
   if (result.rows.length === 0) {
     throw new Error("User not found");
   }
-  return result.rows[0].api_key;
+  return newKey;
 }
 
 /**
@@ -460,20 +456,11 @@ export async function updateChecklistProgress(
      SET checklist_progress = $1,
          checklist_completed = $2
      WHERE id = $3
-     RETURNING id, name, email, api_key, checklist_progress, checklist_completed, created_at`,
+     RETURNING ${USER_SELECT_COLS}`,
     [JSON.stringify(items || {}), Boolean(completed), userId]
   );
   if (result.rows.length === 0) {
     throw new Error("User not found");
   }
-  const u = result.rows[0];
-  return {
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    apiKey: u.api_key,
-    checklistProgress: formatChecklistProgress(u.checklist_progress),
-    checklistCompleted: Boolean(u.checklist_completed),
-    createdAt: u.created_at,
-  };
+  return formatUserRow(result.rows[0]);
 }

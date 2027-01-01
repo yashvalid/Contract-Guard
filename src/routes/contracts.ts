@@ -11,6 +11,7 @@ import {
   deleteConsumerUsage,
   recordCheck,
   listServices,
+  getServicesByNames,
   getContractHistory,
   getRecentChecks,
   getServiceGraph,
@@ -27,9 +28,16 @@ import { generateMockPayload } from "../mock/generator.js";
 import { fromJsonSchema, fromOpenApi, toTypeScript, toZod } from "../schema/converters.js";
 import { assertSafeWebhookUrl } from "../security/webhook.js";
 import { enqueueNotificationJob } from "../workers/notificationWorker.js";
+import { createRateLimiter } from "./auth.js";
 import type { ContractSchema, SchemaField, ServiceOwnership } from "../types.js";
 
 export const contractRouter = Router();
+
+const ingestRateLimit = createRateLimiter(
+  300,
+  60 * 1000,
+  "Ingestion rate limit exceeded. Please retry shortly."
+);
 
 const fieldTypeEnum = z.enum(["string", "number", "boolean", "object", "array", "null"]);
 
@@ -172,7 +180,7 @@ contractRouter.get("/services/:name/contracts", async (req, res) => {
 });
 
 // POST /consumers
-contractRouter.post("/consumers", async (req, res) => {
+contractRouter.post("/consumers", ingestRateLimit, async (req, res) => {
   try {
     const parse = consumerUsageSchema.safeParse(req.body);
     if (!parse.success) {
@@ -288,7 +296,10 @@ contractRouter.post("/check", async (req, res) => {
     const affectedConsumers = Array.from(
       new Set(diffResult.changes.flatMap((c) => c.affectedConsumers))
     );
-    const services = await listServices(req.user!.id);
+    const services =
+      affectedConsumers.length > 0
+        ? await getServicesByNames(req.user!.id, affectedConsumers)
+        : [];
     const serviceMap = new Map(services.map((s) => [s.name, s]));
 
     const affectedConsumerDetails: ServiceOwnership[] = affectedConsumers.map((name) => {
@@ -345,15 +356,22 @@ contractRouter.post("/check", async (req, res) => {
           slackChannel: svc?.slack_channel ?? null,
         };
       });
-      await enqueueNotificationJob({
-        diffResult: responseDiffResult,
-        checkId: savedCheck?.id,
-        affectedConsumers,
-        consumerTargets,
-        migrationSteps,
-        triggeredBy,
-        webhookUrl: req.user!.alertWebhookUrl || undefined,
-      });
+      try {
+        await enqueueNotificationJob({
+          diffResult: responseDiffResult,
+          checkId: savedCheck?.id,
+          affectedConsumers,
+          consumerTargets,
+          migrationSteps,
+          triggeredBy,
+          webhookUrl: req.user!.alertWebhookUrl || undefined,
+        });
+      } catch (notifyErr) {
+        console.error(
+          "Failed to dispatch breaking change notification:",
+          errorMessage(notifyErr)
+        );
+      }
     }
 
     res.json(responseDiffResult);
@@ -430,7 +448,8 @@ contractRouter.get("/insights/unused-fields", async (req, res) => {
       req.user!.id,
       service,
       environment,
-      staleThresholdDays
+      staleThresholdDays,
+      req.user!.consumerTtlDays || 30
     );
     res.status(200).json(report);
   } catch (err) {
@@ -574,8 +593,6 @@ contractRouter.post("/simulate", async (req, res) => {
       req.user!.consumerTtlDays || 30,
       environment
     );
-    const services = await listServices(req.user!.id);
-    const serviceMap = new Map(services.map((s) => [s.name, s]));
 
     const actualInteractionType =
       interactionType || oldSchema?.interactionType || "http_response";
@@ -598,6 +615,9 @@ contractRouter.post("/simulate", async (req, res) => {
           .flatMap((c) => c.affectedConsumers)
       )
     );
+    const services =
+      impactedNames.length > 0 ? await getServicesByNames(req.user!.id, impactedNames) : [];
+    const serviceMap = new Map(services.map((s) => [s.name, s]));
     const migrationSteps = buildExpandContractSteps(diffResult.changes);
 
     res.status(200).json({
@@ -756,7 +776,7 @@ const harIngestSchema = z.object({
 });
 
 // POST /ingest/har (zero-code HAR 1.2 traffic ingestion for polyglot/frontend teams)
-contractRouter.post("/ingest/har", async (req, res) => {
+contractRouter.post("/ingest/har", ingestRateLimit, async (req, res) => {
   try {
     const parse = harIngestSchema.safeParse(req.body);
     if (!parse.success) {
@@ -851,7 +871,7 @@ const driftReportSchema = z.object({
 });
 
 // POST /drift (ingest runtime schema drift events from consumer SDKs)
-contractRouter.post("/drift", async (req, res) => {
+contractRouter.post("/drift", ingestRateLimit, async (req, res) => {
   try {
     const parse = driftReportSchema.safeParse(req.body);
     if (!parse.success) {

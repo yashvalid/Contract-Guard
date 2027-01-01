@@ -17,7 +17,7 @@ import {
 import type { ContractSchema, DiffResult } from "../src/types.js";
 
 const mockRegisterService = vi.fn();
-const mockListServices = vi.fn();
+const mockGetServicesByNames = vi.fn();
 const mockGetLatestContract = vi.fn();
 const mockGetConsumerUsageForProducer = vi.fn();
 const mockRecordCheck = vi.fn();
@@ -30,7 +30,7 @@ vi.mock("../src/registry/service.js", async () => {
   return {
     ...actual,
     registerService: (...args: unknown[]) => mockRegisterService(...args),
-    listServices: (...args: unknown[]) => mockListServices(...args),
+    getServicesByNames: (...args: unknown[]) => mockGetServicesByNames(...args),
     getLatestContract: (...args: unknown[]) => mockGetLatestContract(...args),
     getConsumerUsageForProducer: (...args: unknown[]) =>
       mockGetConsumerUsageForProducer(...args),
@@ -194,6 +194,9 @@ describe("Targeted Team Notification Fan-Out", () => {
     const urls = fetchSpy.mock.calls.map(([url]) => String(url));
     expect(urls).toContain("https://hooks.slack.com/services/T00/CHECKOUT/AAA");
     expect(urls).toContain("https://hooks.slack.com/services/T00/LOGISTICS/BBB");
+    for (const [, init] of fetchSpy.mock.calls) {
+      expect(init?.redirect).toBe("error");
+    }
   });
 });
 
@@ -303,7 +306,7 @@ describe("Service Ownership & Check API Endpoints", () => {
 
   beforeEach(async () => {
     mockRegisterService.mockReset();
-    mockListServices.mockReset();
+    mockGetServicesByNames.mockReset();
     mockGetLatestContract.mockReset();
     mockGetConsumerUsageForProducer.mockReset();
     mockRecordCheck.mockReset();
@@ -404,7 +407,7 @@ describe("Service Ownership & Check API Endpoints", () => {
         fieldsUsed: ["id", "email"],
       },
     ]);
-    mockListServices.mockResolvedValueOnce([
+    mockGetServicesByNames.mockResolvedValueOnce([
       {
         id: "svc-2",
         user_id: "user-1",
@@ -457,5 +460,46 @@ describe("Service Ownership & Check API Endpoints", () => {
         ],
       })
     );
+  });
+
+  it("POST /check still returns 200 diff verdict if notification dispatch fails", async () => {
+    mockGetLatestContract.mockResolvedValueOnce({
+      service: "user-service",
+      endpoint: "GET /users/:id",
+      interactionType: "http_response",
+      version: "1.0.0",
+      fields: [
+        { name: "id", type: "string", required: true },
+        { name: "email", type: "string", required: true },
+      ],
+    });
+    mockGetConsumerUsageForProducer.mockResolvedValueOnce([
+      {
+        consumerService: "checkout-service",
+        producerService: "user-service",
+        endpoint: "GET /users/:id",
+        interactionType: "http_response",
+        fieldsUsed: ["id", "email"],
+      },
+    ]);
+    mockGetServicesByNames.mockResolvedValueOnce([]);
+    mockRecordCheck.mockResolvedValueOnce({ id: "chk-fail-notify" });
+    mockEnqueueNotificationJob.mockRejectedValueOnce(new Error("Webhook timeout"));
+
+    const res = await fetch(`${baseUrl}/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        service: "user-service",
+        endpoint: "GET /users/:id",
+        newVersion: "2.0.0",
+        fields: [{ name: "id", type: "string", required: true }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.verdict).toBe("fail");
+    expect(body.checkId).toBe("chk-fail-notify");
   });
 });
