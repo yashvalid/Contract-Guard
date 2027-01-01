@@ -5,6 +5,7 @@ import type { ContractSchema, InteractionType } from "../src/types.js";
 export interface ProducerSdkOptions {
   service?: string;
   version?: string;
+  environment?: string;
   registryUrl?: string;
   apiKey?: string;
   mode?: "publish" | "check";
@@ -17,6 +18,7 @@ export interface ProducerSdkOptions {
 interface SampleBufferEntry {
   endpoint: string;
   interactionType: InteractionType;
+  rootType?: "object" | "array";
   samples: Record<string, unknown>[];
   dirty: boolean;
 }
@@ -24,6 +26,7 @@ interface SampleBufferEntry {
 export class ContractGuardProducerSdk {
   service: string | undefined;
   version: string;
+  environment: string;
   registryUrl: string;
   apiKey: string;
   mode: "publish" | "check";
@@ -37,6 +40,7 @@ export class ContractGuardProducerSdk {
   constructor(options: ProducerSdkOptions = {}) {
     this.service = options.service;
     this.version = options.version || "1.0.0";
+    this.environment = options.environment || "production";
     this.registryUrl = options.registryUrl || "http://localhost:4000";
     this.apiKey = options.apiKey || process.env.API_KEY || "";
     this.mode = options.mode === "check" ? "check" : "publish";
@@ -68,7 +72,8 @@ export class ContractGuardProducerSdk {
     payload: unknown
   ): void {
     if (typeof payload !== "object" || payload === null) return;
-    const sampleObj = Array.isArray(payload)
+    const isArrayPayload = Array.isArray(payload);
+    const sampleObj = isArrayPayload
       ? payload.find(
           (el): el is Record<string, unknown> =>
             typeof el === "object" && el !== null && !Array.isArray(el)
@@ -79,8 +84,16 @@ export class ContractGuardProducerSdk {
     const key = `${interactionType}:${endpoint}`;
     let entry = this.sampleBuffer.get(key);
     if (!entry) {
-      entry = { endpoint, interactionType, samples: [], dirty: false };
+      entry = {
+        endpoint,
+        interactionType,
+        ...(isArrayPayload ? { rootType: "array" } : {}),
+        samples: [],
+        dirty: false,
+      };
       this.sampleBuffer.set(key, entry);
+    } else if (isArrayPayload) {
+      entry.rootType = "array";
     }
 
     if (entry.samples.length >= this.maxSamplesPerEndpoint) {
@@ -144,6 +157,8 @@ export class ContractGuardProducerSdk {
         service: this.service || "",
         endpoint: entry.endpoint,
         interactionType: entry.interactionType,
+        ...(entry.rootType ? { rootType: entry.rootType } : {}),
+        ...(this.environment !== "production" ? { environment: this.environment } : {}),
         version: this.version,
         fields,
       });
@@ -168,6 +183,8 @@ export class ContractGuardProducerSdk {
         service: this.service || "",
         endpoint: entry.endpoint,
         interactionType: entry.interactionType,
+        ...(entry.rootType ? { rootType: entry.rootType } : {}),
+        ...(this.environment !== "production" ? { environment: this.environment } : {}),
         version: this.version,
         fields,
       };
@@ -184,6 +201,8 @@ export class ContractGuardProducerSdk {
                 service: contract.service,
                 endpoint: contract.endpoint,
                 interactionType: contract.interactionType,
+                ...(contract.rootType ? { rootType: contract.rootType } : {}),
+                ...(this.environment !== "production" ? { environment: this.environment } : {}),
                 newVersion: contract.version,
                 fields: contract.fields,
                 triggeredBy: this.triggeredBy,

@@ -18,9 +18,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS github_avatar_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_webhook_url TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS consumer_ttl_days INTEGER DEFAULT 30;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stale_telemetry_days INTEGER DEFAULT 14;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key_hash TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_users_api_key ON users (api_key);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_api_key_hash ON users (api_key_hash) WHERE api_key_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS services (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -147,6 +149,8 @@ BEGIN
   END IF;
 END $$;
 
+CREATE INDEX IF NOT EXISTS idx_consumer_usage_producer_env ON consumer_usage (producer_service_id, environment, last_reported_at DESC);
+
 CREATE TABLE IF NOT EXISTS checks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   service_id UUID REFERENCES services(id) ON DELETE CASCADE,
@@ -161,6 +165,8 @@ CREATE TABLE IF NOT EXISTS checks (
 );
 
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'production';
+
+CREATE INDEX IF NOT EXISTS idx_checks_lookup ON checks (service_id, environment, endpoint, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS runtime_drifts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

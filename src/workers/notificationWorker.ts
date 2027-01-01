@@ -282,6 +282,7 @@ export async function processNotification(data: NotificationJobData): Promise<vo
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          redirect: "error",
           signal: AbortSignal.timeout(10_000),
         });
         if (!response.ok) {

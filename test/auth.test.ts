@@ -1,15 +1,22 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import express from "express";
+import cookieParser from "cookie-parser";
+import type { AddressInfo } from "net";
+import type { Server } from "http";
 import type { QueryResult } from "pg";
 import {
   generateApiKey,
+  hashApiKey,
   generateToken,
   verifyToken,
   updateChecklistProgress,
   getUserById,
+  getUserByApiKey,
   findOrCreateGitHubUser,
   encryptSecret,
   decryptSecret,
 } from "../src/auth/service.js";
+import { githubOAuthCallbackRouter } from "../src/routes/github.js";
 import { pruneStaleFields } from "../src/registry/service.js";
 import { pool } from "../src/db/index.js";
 
@@ -166,5 +173,100 @@ describe("Auth Service Unit Tests", () => {
     );
 
     expect(activeFields).toEqual(["id", "email"]);
+  });
+
+  it("looks up API keys by SHA-256 hash and decrypts stored api_key", async () => {
+    const rawKey = generateApiKey();
+    const encrypted = encryptSecret(rawKey);
+    const querySpy = vi.spyOn(pool, "query");
+    (querySpy as unknown as { mockResolvedValueOnce: (v: unknown) => void }).mockResolvedValueOnce({
+      rows: [
+        {
+          id: "u-1",
+          name: "Key User",
+          email: "key@example.com",
+          api_key: encrypted,
+          checklist_progress: {},
+          checklist_completed: false,
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const user = await getUserByApiKey(rawKey);
+    expect(user?.apiKey).toBe(rawKey);
+    expect(querySpy).toHaveBeenCalledWith(
+      expect.stringContaining("api_key_hash = $1"),
+      [hashApiKey(rawKey), rawKey]
+    );
+  });
+
+  it("does not match existing email/password account when GitHub email is unverified", async () => {
+    const querySpy = vi.spyOn(pool, "query");
+    (
+      querySpy as unknown as {
+        mockResolvedValueOnce: (v: unknown) => { mockResolvedValueOnce: (v: unknown) => void };
+      }
+    )
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: "u-new",
+            name: "New User",
+            email: "unverified@example.com",
+            api_key: encryptSecret("cg_live_abc"),
+            checklist_progress: {},
+            checklist_completed: false,
+            github_access_token: encryptSecret("gho_123"),
+            github_username: "newgh",
+            created_at: new Date().toISOString(),
+          },
+        ],
+      });
+
+    await findOrCreateGitHubUser({
+      username: "newgh",
+      email: "unverified@example.com",
+      emailVerified: false,
+      accessToken: "gho_123",
+    });
+
+    const firstSql = String(querySpy.mock.calls[0][0]);
+    expect(firstSql).not.toContain("LOWER(email)");
+  });
+
+  it("rejects session JWT replayed as GitHub OAuth state parameter", async () => {
+    const prevId = process.env.GITHUB_CLIENT_ID;
+    const prevSecret = process.env.GITHUB_CLIENT_SECRET;
+    process.env.GITHUB_CLIENT_ID = "test-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "test-client-secret";
+
+    const app = express();
+    app.use(cookieParser());
+    app.use("/auth", githubOAuthCallbackRouter);
+    let server!: Server;
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, () => resolve());
+    });
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const sessionJwt = generateToken({
+        id: "victim-user-id",
+        email: "victim@example.com",
+        name: "Victim",
+      });
+      const res = await fetch(
+        `http://127.0.0.1:${port}/auth/github/callback?code=fake&state=${encodeURIComponent(sessionJwt)}`,
+        { redirect: "manual" }
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toContain("github_error=invalid_state");
+    } finally {
+      process.env.GITHUB_CLIENT_ID = prevId;
+      process.env.GITHUB_CLIENT_SECRET = prevSecret;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

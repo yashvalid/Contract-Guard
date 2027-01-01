@@ -1,4 +1,5 @@
 import { pool } from "../db/index.js";
+import { decryptSecret, encryptSecret } from "../auth/service.js";
 import { analyzeDeprecatedFields } from "../diff/deprecations.js";
 import { endpointsMatch } from "../diff/engine.js";
 import { analyzeUnusedFields, type UnusedFieldsReport } from "../diff/unused.js";
@@ -41,11 +42,13 @@ export interface ServiceRecord {
 }
 
 function withOwnershipAliases(row: ServiceRecord): ServiceRecord {
+  const decryptedWebhook = decryptSecret(row.slack_webhook_url) ?? null;
   return {
     ...row,
+    slack_webhook_url: decryptedWebhook,
     ownerTeam: row.owner_team ?? null,
     contactEmail: row.contact_email ?? null,
-    slackWebhookUrl: row.slack_webhook_url ?? null,
+    slackWebhookUrl: decryptedWebhook,
     slackChannel: row.slack_channel ?? null,
   };
 }
@@ -116,7 +119,7 @@ export async function registerService(
       repoUrl?.trim() || null,
       ownership?.ownerTeam?.trim() || null,
       ownership?.contactEmail?.trim() || null,
-      ownership?.slackWebhookUrl?.trim() || null,
+      encryptSecret(ownership?.slackWebhookUrl?.trim() || null),
       ownership?.slackChannel?.trim() || null,
       hasRepo,
       hasOwnerTeam,
@@ -340,59 +343,70 @@ export async function reportConsumerUsage(
   const env = normalizeEnvironment(environment);
   const nowIso = new Date().toISOString();
 
-  const existingRes = await pool.query<{
-    fields_used: string[] | null;
-    field_timestamps: Record<string, string> | string | null;
-  }>(
-    `SELECT fields_used, field_timestamps FROM consumer_usage
-     WHERE consumer_service_id = $1 AND producer_service_id = $2
-       AND endpoint = $3 AND interaction_type = $4 AND environment = $5`,
-    [consumer.id, producer.id, endpoint, interactionType, env]
-  );
-
-  const mergedMap: Record<string, string> = {};
-  if (existingRes.rows.length > 0) {
-    const row = existingRes.rows[0];
-    const { activeFields, activeTimestamps } = pruneStaleFields(
-      row.fields_used || [],
-      row.field_timestamps || {},
-      ttlDays
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const existingRes = await client.query<{
+      fields_used: string[] | null;
+      field_timestamps: Record<string, string> | string | null;
+    }>(
+      `SELECT fields_used, field_timestamps FROM consumer_usage
+       WHERE consumer_service_id = $1 AND producer_service_id = $2
+         AND endpoint = $3 AND interaction_type = $4 AND environment = $5
+       FOR UPDATE`,
+      [consumer.id, producer.id, endpoint, interactionType, env]
     );
-    for (const f of activeFields) {
-      mergedMap[f] = activeTimestamps[f] || nowIso;
+
+    const mergedMap: Record<string, string> = {};
+    if (existingRes.rows.length > 0) {
+      const row = existingRes.rows[0];
+      const { activeFields, activeTimestamps } = pruneStaleFields(
+        row.fields_used || [],
+        row.field_timestamps || {},
+        ttlDays
+      );
+      for (const f of activeFields) {
+        mergedMap[f] = activeTimestamps[f] || nowIso;
+      }
     }
+
+    for (const f of fieldsUsed) {
+      mergedMap[f] = nowIso;
+    }
+
+    const mergedFields = Object.keys(mergedMap);
+
+    const res = await client.query<Record<string, unknown>>(
+      `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, environment, fields_used, field_timestamps, last_reported_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+       ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type, environment)
+       DO UPDATE SET
+         fields_used = EXCLUDED.fields_used,
+         field_timestamps = EXCLUDED.field_timestamps,
+         last_reported_at = now()
+       RETURNING *`,
+      [
+        consumer.id,
+        producer.id,
+        endpoint,
+        interactionType,
+        env,
+        mergedFields,
+        JSON.stringify(mergedMap),
+      ]
+    );
+    await client.query("COMMIT");
+    return {
+      ...res.rows[0],
+      consumer_service_name: consumerService,
+      producer_service_name: producerService,
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-
-  for (const f of fieldsUsed) {
-    mergedMap[f] = nowIso;
-  }
-
-  const mergedFields = Object.keys(mergedMap);
-
-  const res = await pool.query<Record<string, unknown>>(
-    `INSERT INTO consumer_usage (consumer_service_id, producer_service_id, endpoint, interaction_type, environment, fields_used, field_timestamps, last_reported_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-     ON CONFLICT (consumer_service_id, producer_service_id, endpoint, interaction_type, environment)
-     DO UPDATE SET
-       fields_used = EXCLUDED.fields_used,
-       field_timestamps = EXCLUDED.field_timestamps,
-       last_reported_at = now()
-     RETURNING *`,
-    [
-      consumer.id,
-      producer.id,
-      endpoint,
-      interactionType,
-      env,
-      mergedFields,
-      JSON.stringify(mergedMap),
-    ]
-  );
-  return {
-    ...res.rows[0],
-    consumer_service_name: consumerService,
-    producer_service_name: producerService,
-  };
 }
 
 export async function getConsumerUsageForProducer(
@@ -533,6 +547,18 @@ export async function listServices(userId: string): Promise<ServiceRecord[]> {
   return res.rows.map(withOwnershipAliases);
 }
 
+export async function getServicesByNames(
+  userId: string,
+  names: string[]
+): Promise<ServiceRecord[]> {
+  if (names.length === 0) return [];
+  const res = await pool.query<ServiceRecord>(
+    `SELECT * FROM services WHERE user_id = $1 AND name = ANY($2)`,
+    [userId, names]
+  );
+  return res.rows.map(withOwnershipAliases);
+}
+
 export async function getContractHistory(
   userId: string,
   serviceName: string,
@@ -667,7 +693,8 @@ export async function getUnusedFieldsReport(
   userId: string,
   serviceName?: string,
   environment = "production",
-  staleThresholdDays = 14
+  staleThresholdDays = 14,
+  consumerTtlDays = 30
 ): Promise<UnusedFieldsReport> {
   const env = normalizeEnvironment(environment);
   const params: unknown[] = [userId, env];
@@ -719,9 +746,10 @@ export async function getUnusedFieldsReport(
     endpoint: string;
     interaction_type: InteractionType;
     fields_used: string[] | null;
+    field_timestamps: Record<string, string> | string | null;
     last_reported_at: Date | string;
   }>(
-    `SELECT c.name as consumer_service, p.name as producer_service, u.endpoint, u.interaction_type, u.fields_used, u.last_reported_at
+    `SELECT c.name as consumer_service, p.name as producer_service, u.endpoint, u.interaction_type, u.fields_used, u.field_timestamps, u.last_reported_at
      FROM consumer_usage u
      JOIN services c ON u.consumer_service_id = c.id
      JOIN services p ON u.producer_service_id = p.id
@@ -729,14 +757,21 @@ export async function getUnusedFieldsReport(
     usageParams
   );
 
-  const consumers: ConsumerUsage[] = usageRes.rows.map((row) => ({
-    consumerService: row.consumer_service,
-    producerService: row.producer_service,
-    endpoint: row.endpoint,
-    interactionType: row.interaction_type,
-    fieldsUsed: row.fields_used || [],
-    lastReportedAt: row.last_reported_at,
-  }));
+  const consumers: ConsumerUsage[] = usageRes.rows.map((row) => {
+    const { activeFields } = pruneStaleFields(
+      row.fields_used || [],
+      row.field_timestamps || {},
+      consumerTtlDays
+    );
+    return {
+      consumerService: row.consumer_service,
+      producerService: row.producer_service,
+      endpoint: row.endpoint,
+      interactionType: row.interaction_type,
+      fieldsUsed: activeFields,
+      lastReportedAt: row.last_reported_at,
+    };
+  });
 
   return analyzeUnusedFields(latestContracts, consumers, { staleThresholdDays });
 }
